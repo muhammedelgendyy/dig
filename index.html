@@ -20,7 +20,21 @@ canvas.edit{display:block;max-width:100%;margin:12px auto;touch-action:none}p{co
 .lock{text-align:center;padding-top:6vh}.dots{height:20px;letter-spacing:10px;font-size:22px;margin:16px}
 .pad{display:grid;grid-template-columns:repeat(3,76px);gap:16px;justify-content:center}.pad button{height:76px;border-radius:50%;font-size:30px;padding:0}.pad .txt{font-size:15px;background:none}
 .cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.guide{position:absolute;border:3px solid #fff;border-radius:14px;box-shadow:0 0 0 999px #0008;width:min(92vw,560px)}.cam div.bar{z-index:2}
+svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.ic{width:44px;height:44px;border-radius:50%;padding:0;display:inline-grid;place-items:center}
+.tool{display:flex;justify-content:center;gap:28px;margin-top:20px}.tool button{background:none;padding:0;font-size:12px;color:#aaa;display:grid;justify-items:center;gap:6px}.tool svg{width:52px;height:52px;padding:14px;border-radius:50%;background:#1c1c1e;color:#fff}
+.sheet>button{display:flex;align-items:center;gap:14px;text-align:left}.red{color:#ff453a!important}
+.shot{width:72px;height:72px;border-radius:50%;background:#fff;border:5px solid #888;padding:0}.view div.bar{gap:36px;align-items:center}
+h3{font-size:13px;color:#8e8e93;text-transform:uppercase;letter-spacing:.5px;margin:22px 4px 8px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.seg button{display:grid;justify-items:center;gap:4px;font-size:13px;border:2px solid transparent}.seg .on{border-color:#0a84ff;color:#0a84ff}
+.slot{position:relative;width:100%;margin-bottom:10px;border-radius:16px}.slot img{display:block;max-width:100%;max-height:300px;margin:auto;border-radius:12px}
+.slot.empty{aspect-ratio:2.2;border:2px dashed #48484a;background:#111;color:#0a84ff;display:grid;place-content:center;justify-items:center;gap:8px}
+.slot div{display:flex;justify-content:center;gap:12px;margin-top:8px}
+.group{background:#1c1c1e;border-radius:14px;overflow:hidden}.group input,.group textarea{display:block;width:100%;margin:0;border:0;border-radius:0;border-bottom:1px solid #333;background:none;color:#fff;font:inherit;padding:14px}
+.save{width:100%;margin-top:22px;padding:15px;font-weight:600}.save:disabled{opacity:.4}
 </style></head><body><main id="app"></main><script>
+const I={plus:'M12 5v14M5 12h14',more:'M5 12h.01M12 12h.01M19 12h.01',down:'M6 9l6 6 6-6',x:'M6 6l12 12M18 6L6 18',check:'M5 13l4 4L19 7',edit:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',share:'M12 15V3M8 7l4-4 4 4M6 11H5v10h14V11h-1',copy:'M9 9h11v11H9zM5 15H4V4h11v1',trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',folder:'M3 6h6l2 2h10v11H3z',camera:'M3 8h4l2-3h6l2 3h4v11H3zM12 16a3 3 0 100-6 3 3 0 000 6',photo:'M4 5h16v14H4zM4 16l5-5 5 5 2-2 4 4M15 9h.01',rotate:'M20 12a8 8 0 11-3-6M17 2v5h-5',swap:'M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4',card:'M3 5h18v14H3zM7 10h4M7 14h10',book:'M6 3h13v18H6zM12.5 13a3 3 0 100-6 3 3 0 000 6M10 17h5',doc:'M6 3h8l4 4v14H6zM9 12h6M9 16h6',down2:'M12 4v11M8 11l4 4 4-4M5 20h14',up:'M12 16V5M8 9l4-4 4 4M5 20h14',face:'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9v1M15 9v1M12 9v4h-1M9 16q3 2 6 0',lock:'M5 11h14v10H5zM8 11V7a4 4 0 018 0v4',back:'M9 5h12v14H9l-6-7zM12 9l6 6M18 9l-6 6'};
+const ic=n=>`<svg viewBox="0 0 24 24"><path d="${I[n]}"/></svg>`,ib=(id,n,label,cls='')=>`<button class="ic ${cls}" id="${id}" aria-label="${label}">${ic(n)}</button>`;
 const $=s=>document.querySelector(s),app=$('#app'),enc=new TextEncoder,dec=new TextDecoder;
 const T={id:{w:1012,h:638,r:38},passport:{w:1476,h:1039,r:37},a4:{w:1240,h:1754,r:0}};
 let db,key,pass,cards=[],folder='All';
@@ -37,7 +51,7 @@ const save=async c=>put({id:c.id,...await seal(c)});
 async function lock(){
  const m=await get('meta'),f=await get('face');let p='',first='',busy=false;
  const auto=!m||m.len==6;
- app.innerHTML=`<div class="lock"><h2 id="t">${m?'Enter passcode':'Create a 6-digit passcode'}</h2><div class="dots"></div><div class="pad">${[1,2,3,4,5,6,7,8,9].map(n=>`<button>${n}</button>`).join('')}<button class="txt" id="fid">${f?'Face ID':''}</button><button>0</button><button class="txt" id="del">Delete</button></div>
+ app.innerHTML=`<div class="lock"><h2 id="t">${m?'Enter passcode':'Create a 6-digit passcode'}</h2><div class="dots"></div><div class="pad">${[1,2,3,4,5,6,7,8,9].map(n=>`<button>${n}</button>`).join('')}<button class="txt" id="fid">${f?ic('face'):''}</button><button>0</button><button class="txt" id="del" aria-label="Delete">${ic('back')}</button></div>
  ${auto?'':'<p><button id="go">OK</button> <button id="kb">Use keyboard</button></p>'}</div>`;
  const dots=()=>$('.dots').textContent='●'.repeat(p.length)+(auto?'○'.repeat(6-p.length):'');dots();
  const enter=async v=>{busy=true;try{
@@ -92,7 +106,7 @@ function sheet(html){
 const btn=(v,n,fn)=>v.querySelector(`[data-a="${n}"]`)?.addEventListener('click',fn);
 async function remove(c){if(!confirm('Delete this card?'))return;await idb('readwrite',s=>s.delete(c.id));cards=cards.filter(k=>k.id!=c.id);home()}
 function menu(c){
- const v=sheet(`<b dir="auto">${esc(c.name||'Card')}</b><button data-a="s">Share</button>${c.num?'<button data-a="c">Copy number</button>':''}<button data-a="m">Move to folder</button><button data-a="d">Delete</button>`);
+ const v=sheet(`<b dir="auto">${esc(c.name||'Card')}</b><button data-a="s">${ic('share')}Share</button>${c.num?`<button data-a="c">${ic('copy')}Copy number</button>`:''}<button data-a="m">${ic('folder')}Move to folder</button><button class="red" data-a="d">${ic('trash')}Delete</button>`);
  btn(v,'s',()=>{v.remove();shareMenu(c,'front')});
  btn(v,'c',()=>{navigator.clipboard.writeText(c.num);v.remove()});
  btn(v,'m',async()=>{const n=prompt('Folder name (leave empty for none)',c.folder||'');v.remove();if(n==null)return;c.folder=n.trim();await save(c);home()});
@@ -104,7 +118,7 @@ async function drop(el){
  const moved=ids.map(id=>cards.find(c=>c.id==id));let n=0;cards=cards.map(c=>ids.includes(c.id)?moved[n++]:c);
  cards.forEach((c,i)=>c.order=i);home();await Promise.all(cards.map(save));
 }
-const ease={duration:420,easing:'cubic-bezier(.32,.72,0,1)'};
+const ease={duration:700,easing:'cubic-bezier(.32,.72,0,1)'};
 let homeY=0;
 function openCard(c,el){
  const els=[...app.querySelectorAll('.card')],at=els.indexOf(el),rects=els.map(e=>e.getBoundingClientRect()),r=rects[at],flip=el.firstElementChild.style.transform;
@@ -121,7 +135,7 @@ function closeCard(c){
  els.forEach((e,i)=>{const b=e.getBoundingClientRect();e.animate(i==at?[{transform:`translate(${r.left-b.left}px,${r.top-b.top}px)`},{transform:'none'}]:[{opacity:0,transform:i>at?'translateY(70vh)':'none'},{opacity:1,transform:'none'}],ease)});
 }
 function viewer(src){
- const v=document.createElement('div');v.className='view';v.innerHTML=`<img src="${src}" draggable="false"><div><button>Rotate</button><button>Close</button></div>`;document.body.append(v);
+ const v=document.createElement('div');v.className='view';v.innerHTML=`<img src="${src}" draggable="false"><div><button class="ic" aria-label="Rotate">${ic('rotate')}</button><button class="ic" aria-label="Close">${ic('x')}</button></div>`;document.body.append(v);
  const img=v.querySelector('img'),p=new Map;let z=1,x=0,y=0,r=0,last=0;
  const draw=()=>img.style.transform=`translate(${x}px,${y}px) scale(${z}) rotate(${r}deg)`;
  const [rot,close]=v.querySelectorAll('button');close.onclick=()=>v.remove();
@@ -150,7 +164,7 @@ function pdf(pages){
  const start=len;add(`xref\n0 ${off.length}\n0000000000 65535 f \n${off.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')}trailer\n<</Size ${off.length}/Root 1 0 R>>\nstartxref\n${start}\n%%EOF`);
  return new Blob(parts,{type:'application/pdf'})}
 function shareMenu(c,side){
- const v=sheet(`<input dir="auto" placeholder="Watermark (optional), e.g. For bank use only"><button data-a="one">This side as photo</button>${c.back?'<button data-a="both">Both sides as one photo</button>':''}<button data-a="pdf">A4 PDF, real size</button>`);
+ const v=sheet(`<input dir="auto" placeholder="Watermark (optional), e.g. For bank use only"><button data-a="one">${ic('photo')}This side as photo</button>${c.back?`<button data-a="both">${ic('card')}Both sides as one photo</button>`:''}<button data-a="pdf">${ic('doc')}A4 PDF, real size</button>`);
  const make=async type=>{
   const mark=v.querySelector('input').value.trim(),sides=type=='one'?[side]:['front','back'].filter(k=>c[k]),imgs=await Promise.all(sides.map(k=>render(c,k,mark)));let blob;
   if(type=='one')blob=await blobOf(imgs[0],'image/png');
@@ -167,36 +181,49 @@ function home(){
  const folders=['All',...new Set(cards.map(c=>c.folder).filter(Boolean))];if(!folders.includes(folder))folder='All';
  cards.sort((a,b)=>(a.order??1e15)-(b.order??1e15));
  const list=cards.filter(c=>folder=='All'||c.folder==folder);
- app.innerHTML=`<header><h1>Wallet</h1><button class="main plus" id="add" aria-label="Add card">+</button></header><div class="chips">${folders.map(f=>`<button dir="auto" class="${f==folder?'on':''}">${esc(f)}</button>`).join('')}</div>
- <div class="stack">${list.map((c,i)=>cardHTML(c,'1012/638','card',`top:calc(env(safe-area-inset-top) + ${8+Math.min(i,6)*12}px)`)).join('')||'<p>No cards here yet. Tap +.</p>'}${list.length>1?'<div style="height:55vh"></div>':''}</div>
- ${list.length?'<p>Hold a card for options, or hold and drag to reorder.</p>':''}<div class="row"><button id="exp">Export all</button><button id="imp">Import</button><button id="face">Face ID</button><button id="pc">Passcode</button></div>`;
+ app.innerHTML=`<header><h1>Wallet</h1><span>${ib('more','more','Settings')} ${ib('add','plus','Add card','main')}</span></header><div class="chips">${folders.map(f=>`<button dir="auto" class="${f==folder?'on':''}">${esc(f)}</button>`).join('')}</div>
+ <div class="stack">${list.map((c,i)=>cardHTML(c,'1012/638','card',`top:calc(env(safe-area-inset-top) + ${8+Math.min(i,6)*12}px)`)).join('')||'<p>No cards here yet. Tap the plus button.</p>'}${list.length>1?'<div style="height:55vh"></div>':''}</div>
+ ${list.length?'<p>Hold a card for options, or hold and drag to reorder.</p>':''}`;
  app.querySelectorAll('.chips button').forEach((b,i)=>b.onclick=()=>{folder=folders[i];home()});
  app.querySelectorAll('.card').forEach(e=>{const c=cards.find(k=>k.id==e.dataset.id);swipe(e,!!c.back,()=>openCard(c,e),{menu:()=>menu(c),drop})});
  $('#add').onclick=()=>{scrollTo(0,0);form({id:String(Date.now()),type:'id',folder:folder=='All'?'':folder})};
- $('#face').onclick=faceOn;$('#pc').onclick=changePass;$('#exp').onclick=backup;$('#imp').onclick=()=>pick(restore,'*/*');
+ $('#more').onclick=()=>{const v=sheet(`<button data-a="e">${ic('up')}Export all cards</button><button data-a="i">${ic('down2')}Import backup</button><button data-a="f">${ic('face')}Turn on Face ID</button><button data-a="p">${ic('lock')}Change passcode</button>`);
+  [['e',backup],['i',()=>pick(restore,'*/*')],['f',faceOn],['p',changePass]].forEach(([n,f])=>btn(v,n,()=>{v.remove();f()}))};
 }
 function show(c,start){
  scrollTo(0,0);const t=T[c.type];
- app.innerHTML=`<header><button id="done">Done</button><button id="edit">Edit</button></header><h2 dir="auto">${esc(c.name)}</h2>
+ app.innerHTML=`<header>${ib('done','down','Close')}${ib('edit','edit','Edit')}</header><h2 dir="auto">${esc(c.name)}</h2>
  ${cardHTML(c,t.w+'/'+t.h,'card scene')}
  <p>${c.back?'Swipe to flip, tap to zoom':'Tap to zoom'}</p><p dir="auto">${esc(c.num)} ${c.exp?'<br>Expires '+esc(c.exp):''}</p>
- <div class="row"><button class="main" id="img">Share</button>${c.num?'<button id="copy">Copy number</button>':''}<button id="del">Delete</button></div>`;
+ <p dir="auto" style="white-space:pre-wrap">${esc(c.note)}</p><div class="tool"><button id="img">${ic('share')}Share</button>${c.num?`<button id="copy">${ic('copy')}Copy number</button>`:''}<button id="del" class="red">${ic('trash')}Delete</button></div>`;
  const side=swipe($('.scene'),!!c.back,()=>viewer(c[side()?'back':'front']),null,start);
  $('#done').onclick=()=>closeCard(c);
  $('#edit').onclick=()=>form({...c});
  if(c.num)$('#copy').onclick=()=>navigator.clipboard.writeText(c.num);
  $('#del').onclick=()=>remove(c);$('#img').onclick=()=>shareMenu(c,side()?'back':'front');
 }
+const orig=new WeakMap,KIND={id:['card','ID / Licence','National ID'],passport:['book','Passport','Passport'],a4:['doc','A4 paper','Document']};
 function form(c){
- app.innerHTML=`<header><button id="x">Cancel</button><button class="main" id="ok">Save</button></header>
- <input id="name" dir="auto" placeholder="Name" value="${esc(c.name)}"><input id="folder" dir="auto" placeholder="Folder (optional)" list="fl" value="${esc(c.folder)}"><datalist id="fl">${[...new Set(cards.map(k=>k.folder))].map(f=>`<option value="${esc(f)}">`).join('')}</datalist>
- <select id="type"><option value="id">ID or driving licence</option><option value="passport">Passport page</option><option value="a4">A4 paper</option></select>
- <input id="num" dir="auto" placeholder="Number (optional)" value="${esc(c.num)}"><p>Expiry date (optional)</p><input id="exp" type="date" value="${esc(c.exp)}">
- ${['front','back'].map(s=>`<p>${s=='front'?'Front':'Back (optional)'}</p>${c[s]?`<img src="${c[s]}" style="width:60%;border-radius:10px"><br>`:''}<button id="${s}">Take or choose photo</button>`).join('')}`;
- $('#type').value=c.type;
- const read=()=>['name','folder','type','num','exp'].forEach(k=>c[k]=$('#'+k).value.trim());
- ['front','back'].forEach(s=>$('#'+s).onclick=()=>{read();camera(c,s)});
- $('#x').onclick=home;$('#ok').onclick=async()=>{read();if(!c.front)return alert('Add the front photo first');try{await save(c)}catch(e){return alert('Could not save: storage may be full')}cards=[...cards.filter(k=>k.id!=c.id),c];home()};
+ if(!orig.has(c))orig.set(c,JSON.stringify(c));
+ const slot=(k,label)=>c[k]?`<h3>${label}</h3><div class="slot"><img src="${c[k]}"><div>${ib('cam-'+k,'camera','Retake')}${ib('rot-'+k,'rotate','Turn upside down')}${ib('rm-'+k,'trash','Remove','red')}</div></div>`:`<h3>${label}</h3><button class="slot empty" id="cam-${k}">${ic('camera')}Scan ${k}</button>`;
+ app.innerHTML=`<header>${ib('x','x','Cancel')}<b>${c.front&&cards.some(k=>k.id==c.id)?'Edit card':'New card'}</b>${c.front&&c.back?ib('swap','swap','Swap front and back'):'<span style="width:44px"></span>'}</header>
+ <h3>Type</h3><div class="seg">${Object.entries(KIND).map(([k,v])=>`<button data-t="${k}" class="${c.type==k?'on':''}">${ic(v[0])}${v[1]}</button>`).join('')}</div>
+ ${slot('front','Front')}${slot('back','Back (optional)')}
+ <h3>Details</h3><div class="group"><input id="name" dir="auto" placeholder="Name (e.g. ${KIND[c.type][2]})" value="${esc(c.name)}"><input id="num" dir="auto" placeholder="Number" value="${esc(c.num)}"><textarea id="note" dir="auto" rows="2" placeholder="Notes">${esc(c.note)}</textarea></div>
+ <h3>Expiry date</h3><div class="group"><input id="exp" type="date" value="${esc(c.exp)}"></div><p id="left"></p>
+ <h3>Folder</h3><div class="group"><input id="folder" dir="auto" placeholder="New or existing folder" value="${esc(c.folder)}"></div><div class="chips">${[...new Set(['Personal','Work','Family',...cards.map(k=>k.folder).filter(Boolean)])].map(f=>`<button dir="auto" class="${f==c.folder?'on':''}">${esc(f)}</button>`).join('')}</div>
+ <button class="main save" id="ok" ${c.front?'':'disabled'}>Save card</button>`;
+ const read=()=>['name','folder','num','exp','note'].forEach(k=>c[k]=$('#'+k).value.trim()),again=()=>{const y=scrollY;form(c);scrollTo(0,y)};
+ const left=()=>{const v=$('#exp').value,n=Math.ceil((new Date(v)-Date.now())/864e5);$('#left').textContent=!v?'':n<0?'This card has expired':`Expires in ${n} days`};left();$('#exp').onchange=left;
+ app.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{read();c.type=b.dataset.t;again()});
+ app.querySelectorAll('.chips button').forEach(b=>b.onclick=()=>{read();c.folder=c.folder==b.textContent?'':b.textContent;again()});
+ ['front','back'].forEach(k=>{$('#cam-'+k).onclick=()=>{read();camera(c,k)};
+  if(!c[k])return;
+  $('#rm-'+k).onclick=()=>{read();delete c[k];delete c[k+'R'];again()};
+  $('#rot-'+k).onclick=async()=>{read();const i=new Image;i.src=c[k];await i.decode();const v=canvas(i.width,i.height),g=v.getContext('2d');g.translate(i.width,i.height);g.rotate(Math.PI);g.drawImage(i,0,0);c[k]=v.toDataURL('image/jpeg',.92);again()}});
+ if($('#swap'))$('#swap').onclick=()=>{read();[c.front,c.back,c.frontR,c.backR]=[c.back,c.front,c.backR,c.frontR];again()};
+ $('#x').onclick=()=>{read();const o=JSON.parse(orig.get(c));if(['front','back','name','num','note','exp'].some(k=>(c[k]||'')!=(o[k]||''))&&!confirm('Discard your changes?'))return;home()};
+ $('#ok').onclick=async()=>{read();c.name||=KIND[c.type][2];try{await save(c)}catch(e){return alert('Could not save: storage may be full')}cards=[...cards.filter(k=>k.id!=c.id),c];home()};
 }
 function pick(fn,type){const i=document.createElement('input');i.type='file';i.accept=type;i.onchange=()=>i.files[0]&&fn(i.files[0]);i.click()}
 function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
@@ -206,7 +233,7 @@ function loadCV(){return cvLoad||=new Promise((ok,no)=>{const s=document.createE
  s.onload=()=>{const m=window.cv,done=x=>{CV=x;ok()};if(m instanceof Promise)m.then(done);else if(m.Mat)done(m);else m.onRuntimeInitialized=()=>done(m)};document.head.append(s)})}
 async function camera(c,side){
  const t=T[c.type],v=document.createElement('div');v.className='view cam';
- v.innerHTML=`<video autoplay muted playsinline></video><span class="guide" style="aspect-ratio:${t.w}/${t.h};${c.type=='a4'?'width:min(80vw,45vh)':''}"></span><div class="bar"><button>Cancel</button><button class="main">Capture</button><button>Photos</button></div>`;
+ v.innerHTML=`<video autoplay muted playsinline></video><span class="guide" style="aspect-ratio:${t.w}/${t.h};${c.type=='a4'?'width:min(80vw,45vh)':''}"></span><div class="bar"><button class="ic" aria-label="Cancel">${ic('x')}</button><button class="shot" aria-label="Capture"></button><button class="ic" aria-label="Photos">${ic('photo')}</button></div>`;
  document.body.append(v);const video=v.querySelector('video'),[no,shot,lib]=v.querySelectorAll('button');let stream,closed=false;
  const close=()=>{closed=true;stream?.getTracks().forEach(k=>k.stop());v.remove()};
  no.onclick=close;lib.onclick=()=>pick(f=>{close();crop(f,c,side)},'image/*');
@@ -220,7 +247,7 @@ async function crop(file,c,side,box){
  src.getContext('2d').drawImage(img,0,0,src.width,src.height);if(img.src)URL.revokeObjectURL(img.src);
  app.innerHTML='<p>Finding the edges…</p>';try{await Promise.race([loadCV(),new Promise((_,no)=>setTimeout(no,20000))])}catch(e){}await new Promise(r=>setTimeout(r,50));
  app.innerHTML=`<p>Check the dots sit on the four corners. Drag to adjust.</p><canvas class="edit"></canvas><label>Corner rounding <input type="range" id="rad" min="0" max="90"></label><label><input type="checkbox" id="en" checked style="width:auto"> Enhance</label>
- <div class="row"><button id="x">Cancel</button><button id="rot">Rotate</button><button class="main" id="ok">Use photo</button></div>`;
+ <div class="row">${ib('x','x','Cancel')}${ib('rot','rotate','Rotate')}${ib('ok','check','Use photo','main')}</div>`;
  const v=$('canvas'),g=v.getContext('2d');
  const draw=()=>{g.drawImage(src,0,0);g.strokeStyle=g.fillStyle='#0a84ff';g.lineWidth=v.width/200;g.beginPath();pts.forEach(p=>g.lineTo(...p));g.closePath();g.stroke();pts.forEach(p=>{g.beginPath();g.arc(...p,v.width/90,0,7);g.fill()});
   if(drag>=0){const[x,y]=pts[drag],R=v.width/6,cx=x<v.width/2?v.width-R:R,cy=R;g.save();g.beginPath();g.arc(cx,cy,R,0,7);g.clip();g.fillStyle='#000';g.fill();g.drawImage(src,x-R/3,y-R/3,R/1.5,R/1.5,cx-R,cy-R,R*2,R*2);g.fillStyle='#0a84ff';g.fillRect(cx-R/4,cy-1,R/2,3);g.fillRect(cx-1,cy-R/4,3,R/2);g.restore()}};
