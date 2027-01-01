@@ -35,12 +35,13 @@ h3{font-size:13px;color:#8e8e93;text-transform:uppercase;letter-spacing:.5px;mar
 .cam svg.out{position:absolute;inset:0;width:100%;height:100%;stroke:#30d158;stroke-width:4;fill:#30d15833}
 .view.cam .opts{bottom:calc(env(safe-area-inset-bottom) + 108px);z-index:2}.opts button{min-width:52px;border-radius:22px;background:#000a}.opts .on{background:#fff;color:#000}
 .view.cam .hint{position:absolute;top:calc(env(safe-area-inset-top) + 16px);z-index:2;color:#fff;background:#000a;padding:8px 14px;border-radius:20px;font-size:14px}.paste{width:100%}
+.pin{position:fixed;inset:0;z-index:40;background:#000;overflow:auto}h1{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.shield>*{visibility:hidden}
 </style></head><body><main id="app"></main><script>
 const I={plus:'M12 5v14M5 12h14',more:'M5 12h.01M12 12h.01M19 12h.01',down:'M6 9l6 6 6-6',x:'M6 6l12 12M18 6L6 18',check:'M5 13l4 4L19 7',edit:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',share:'M12 15V3M8 7l4-4 4 4M6 11H5v10h14V11h-1',copy:'M9 9h11v11H9zM5 15H4V4h11v1',trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',folder:'M3 6h6l2 2h10v11H3z',camera:'M3 8h4l2-3h6l2 3h4v11H3zM12 16a3 3 0 100-6 3 3 0 000 6',photo:'M4 5h16v14H4zM4 16l5-5 5 5 2-2 4 4M15 9h.01',rotate:'M20 12a8 8 0 11-3-6M17 2v5h-5',swap:'M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4',card:'M3 5h18v14H3zM7 10h4M7 14h10',book:'M6 3h13v18H6zM12.5 13a3 3 0 100-6 3 3 0 000 6M10 17h5',doc:'M6 3h8l4 4v14H6zM9 12h6M9 16h6',down2:'M12 4v11M8 11l4 4 4-4M5 20h14',up:'M12 16V5M8 9l4-4 4 4M5 20h14',face:'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9v1M15 9v1M12 9v4h-1M9 16q3 2 6 0',lock:'M5 11h14v10H5zM8 11V7a4 4 0 018 0v4',back:'M9 5h12v14H9l-6-7zM12 9l6 6M18 9l-6 6'};
 const ic=n=>`<svg viewBox="0 0 24 24"><path d="${I[n]}"/></svg>`,ib=(id,n,label,cls='')=>`<button class="ic ${cls}" id="${id}" aria-label="${label}">${ic(n)}</button>`;
 const $=s=>document.querySelector(s),app=$('#app'),enc=new TextEncoder,dec=new TextDecoder;
 const T={id:{w:1012,h:638,r:38},passport:{w:1476,h:1039,r:37},a4:{w:1240,h:1754,r:0}};
-let db,key,pass,cards=[],folder='All';
+let pkey=null,ppass='',excuse=false,db,key,pass,cards=[],folder='All';
 const b64=b=>{let u=new Uint8Array(b),s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(s)},un=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)),rnd=n=>crypto.getRandomValues(new Uint8Array(n));
 const esc=s=>String(s||'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
 const idb=(mode,fn)=>new Promise((ok,no)=>{const t=db.transaction('s',mode),r=fn(t.objectStore('s'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)});
@@ -48,8 +49,8 @@ const get=id=>idb('readonly',s=>s.get(id)),put=v=>idb('readwrite',s=>s.put(v));
 const derive=async(p,salt)=>crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveKey']),{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 const seal=async(o,k=key)=>{const iv=rnd(12);return{iv:b64(iv),data:b64(await crypto.subtle.encrypt({name:'AES-GCM',iv},k,enc.encode(JSON.stringify(o))))}};
 const open=async(r,k=key)=>JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un(r.iv)},k,un(r.data))));
-const all=async()=>(await idb('readonly',s=>s.getAll())).filter(r=>r.id!='meta'&&r.id!='face');
-const save=async c=>put({id:c.id,...await seal(c)});
+const all=async()=>(await idb('readonly',s=>s.getAll())).filter(r=>!['meta','face','pmeta','pface'].includes(r.id)&&!r.priv);
+const save=async c=>{const k=c.priv?pkey:key;if(!k)throw new Error('locked');await put({id:c.id,...(c.priv&&{priv:1}),...await seal(c,k)})};
 
 async function lock(){
  const m=await get('meta'),f=await get('face');let p='',first='',busy=false;
@@ -73,15 +74,15 @@ async function lock(){
 async function changePass(){
  const p=prompt('New 6-digit passcode');if(p==null)return;if(!/^\d{6}$/.test(p))return alert('Use exactly 6 digits');if(prompt('Repeat it')!=p)return alert('They did not match');
  const salt=rnd(16),k=await derive(p,salt),rows=[{id:'meta',salt:b64(salt),check:await seal('ok',k),len:6}];
- for(const c of cards)rows.push({id:c.id,...await seal(c,k)});
+ for(const c of cards.filter(c=>!c.priv))rows.push({id:c.id,...await seal(c,k)});
  await idb('readwrite',s=>{rows.forEach(r=>s.put(r));return s.delete('face')});key=k;pass=p;alert('Passcode changed. Turn Face ID on again if you use it.');
 }
 async function prfKey(cred,salt){
  const a=await navigator.credentials.get({publicKey:{challenge:rnd(32),userVerification:'required',allowCredentials:[{type:'public-key',id:cred}],extensions:{prf:{eval:{first:salt}}}}});
  return crypto.subtle.importKey('raw',a.getClientExtensionResults().prf.results.first,'AES-GCM',false,['encrypt','decrypt'])}
-async function faceOn(){try{
+async function faceOn(id='face',code=pass){try{
  const salt=rnd(32),c=await navigator.credentials.create({publicKey:{challenge:rnd(32),rp:{name:'Wallet'},user:{id:rnd(16),name:'wallet',displayName:'Wallet'},pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required'},extensions:{prf:{}}}});
- const k=await prfKey(c.rawId,salt);await put({id:'face',cred:b64(c.rawId),salt:b64(salt),...await seal(pass,k)});alert('Face ID is on')
+ const k=await prfKey(c.rawId,salt);await put({id,cred:b64(c.rawId),salt:b64(salt),...await seal(code,k)});alert('Face ID is on')
 }catch(e){alert('Face ID could not be set up. Your passcode still works.')}}
 
 // One card, used on the home screen and the detail screen.
@@ -109,10 +110,11 @@ function sheet(html){
 const btn=(v,n,fn)=>v.querySelector(`[data-a="${n}"]`)?.addEventListener('click',fn);
 async function remove(c){if(!confirm('Delete this card?'))return;await idb('readwrite',s=>s.delete(c.id));cards=cards.filter(k=>k.id!=c.id);home()}
 function menu(c){
- const v=sheet(`<b dir="auto">${esc(c.name||'Card')}</b><button data-a="s">${ic('share')}Share</button>${c.num?`<button data-a="c">${ic('copy')}Copy number</button>`:''}<button data-a="m">${ic('folder')}Move to folder</button><button class="red" data-a="d">${ic('trash')}Delete</button>`);
+ const v=sheet(`<b dir="auto">${esc(c.name||'Card')}</b><button data-a="s">${ic('share')}Share</button>${c.num?`<button data-a="c">${ic('copy')}Copy number</button>`:''}<button data-a="m">${ic('folder')}Move to folder</button>${pkey?`<button data-a="pv">${ic('lock')}${c.priv?'Move out of Private':'Move to Private'}</button>`:''}<button class="red" data-a="d">${ic('trash')}Delete</button>`);
  btn(v,'s',()=>{v.remove();shareMenu(c,'front')});
  btn(v,'c',()=>{navigator.clipboard.writeText(c.num);v.remove()});
  btn(v,'m',async()=>{const n=prompt('Folder name (leave empty for none)',c.folder||'');v.remove();if(n==null)return;c.folder=n.trim();await save(c);home()});
+ btn(v,'pv',async()=>{v.remove();c.priv=!c.priv;delete c.order;await save(c);home()});
  btn(v,'d',()=>{v.remove();remove(c)});
 }
 async function drop(el){
@@ -180,20 +182,55 @@ function shareMenu(c,side){
  };
  ['one','both','pdf'].forEach(n=>btn(v,n,()=>make(n)));
 }
+const P='\u0000private';
+function pad(title,done){
+ const v=document.createElement('div');v.className='pin';let p='',busy=false;
+ v.innerHTML=`<div class="lock"><h2>${title}</h2><div class="dots"></div><div class="pad">${[1,2,3,4,5,6,7,8,9].map(n=>`<button>${n}</button>`).join('')}<button class="txt" data-x="c">Cancel</button><button>0</button><button class="txt" data-x="d" aria-label="Delete">${ic('back')}</button></div></div>`;document.body.append(v);
+ const dots=()=>v.querySelector('.dots').textContent='●'.repeat(p.length)+'○'.repeat(6-p.length);dots();
+ const again=msg=>{p='';busy=false;dots();v.querySelector('h2').textContent=msg};
+ v.querySelectorAll('button').forEach(b=>b.onclick=()=>{const x=b.dataset.x;if(x=='c')return v.remove();if(busy)return;if(x=='d')p=p.slice(0,-1);else p+=b.textContent;dots();if(p.length==6){busy=true;done(p,again,()=>v.remove())}});
+}
+async function unlocked(k,code,then){
+ const rows=(await idb('readonly',s=>s.getAll())).filter(r=>r.priv),list=await Promise.all(rows.map(r=>open(r,k)));
+ pkey=k;ppass=code;cards=[...cards.filter(c=>!c.priv),...list];folder=P;home();then?.();
+}
+async function openPrivate(then){
+ if(pkey){folder=P;home();return then?.()}
+ const m=await get('pmeta'),f=await get('pface');
+ const ask=()=>{let first='';pad(m?'Private passcode':'Create a private passcode',async(p,again,close)=>{try{
+   if(m){const k=await derive(p,un(m.salt));await open(m.check,k);close();return unlocked(k,p,then)}
+   if(p==pass)return again('Use a different code');
+   if(!first){first=p;return again('Enter it again')}
+   if(p!=first){first='';return again('No match. Create again')}
+   const salt=rnd(16),k=await derive(p,salt);await put({id:'pmeta',salt:b64(salt),check:await seal('ok',k)});close();await unlocked(k,p,then);
+   const v=sheet(`<button data-a="f">${ic('face')}Turn on Face ID for Private</button><button data-a="n">Not now</button>`);btn(v,'f',()=>{v.remove();faceOn('pface',p)});btn(v,'n',()=>v.remove());
+  }catch(e){again('Wrong passcode')}})};
+ if(m&&f){try{const code=await open(f,await prfKey(un(f.cred),un(f.salt))),k=await derive(code,un(m.salt));await open(m.check,k);return unlocked(k,code,then)}catch(e){}}
+ ask();
+}
+function lockPrivate(){
+ if(!pkey)return;pkey=null;ppass='';cards=cards.filter(c=>!c.priv);
+ document.querySelector('.cam #no')?.click();document.querySelectorAll('.veil,.view,.pin,body>.card').forEach(e=>e.remove());
+ if(folder==P)folder='All';app.innerHTML='';home();
+}
 function home(){
- const folders=['All',...new Set(cards.map(c=>c.folder).filter(Boolean))];if(!folders.includes(folder))folder='All';
+ const pub=cards.filter(c=>!c.priv),folders=['All',...new Set(pub.map(c=>c.folder).filter(Boolean)),...(pkey?[P]:[])];if(!folders.includes(folder))folder='All';
  cards.sort((a,b)=>(a.order??1e15)-(b.order??1e15));
- const list=cards.filter(c=>folder=='All'||c.folder==folder);
- app.innerHTML=`<header><h1>Wallet</h1><span>${ib('more','more','Settings')} ${ib('add','plus','Add card','main')}</span></header><div class="chips">${folders.map(f=>`<button dir="auto" class="${f==folder?'on':''}">${esc(f)}</button>`).join('')}</div>
+ const list=folder==P?cards.filter(c=>c.priv):cards.filter(c=>!c.priv&&(folder=='All'||c.folder==folder));
+ app.innerHTML=`<header><h1>Wallet</h1><span>${ib('more','more','Settings')} ${ib('add','plus','Add card','main')}</span></header><div class="chips">${folders.map(f=>`<button dir="auto" class="${f==folder?'on':''}">${f==P?'🔒 Private':esc(f)}</button>`).join('')}</div>
  <div class="stack">${list.map((c,i)=>cardHTML(c,'1012/638','card',`top:calc(env(safe-area-inset-top) + ${8+Math.min(i,6)*12}px)`)).join('')||'<p>No cards here yet. Tap the plus button.</p>'}${list.length>1?'<div style="height:55vh"></div>':''}</div>
  ${list.length?'<p>Hold a card for options, or hold and drag to reorder.</p>':''}`;
- app.querySelectorAll('.chips button').forEach((b,i)=>b.onclick=()=>{folder=folders[i];home()});
+ app.querySelectorAll('.chips button').forEach((b,i)=>b.onclick=()=>{folder=folders[i];if(folder!=P&&pkey)lockPrivate();else home()});
  app.querySelectorAll('.card').forEach(e=>{const c=cards.find(k=>k.id==e.dataset.id);swipe(e,!!c.back,()=>openCard(c,e),{menu:()=>menu(c),drop})});
- $('#add').onclick=()=>{scrollTo(0,0);form({id:String(Date.now()),type:'id',folder:folder=='All'?'':folder})};
- $('#more').onclick=()=>{const v=sheet(`<button data-a="e">${ic('up')}Export all cards</button><button data-a="i">${ic('down2')}Import backup</button><button data-a="f">${ic('face')}Turn on Face ID</button><button data-a="p">${ic('lock')}Change passcode</button>`);
+ const h=$('h1');let t,armed=false;h.oncontextmenu=e=>e.preventDefault();
+ h.onpointerdown=()=>{armed=false;t=setTimeout(()=>{armed=true;h.style.opacity=.5},800)};
+ h.onpointerup=()=>{clearTimeout(t);h.style.opacity=1;if(armed)openPrivate()};h.onpointercancel=()=>{clearTimeout(t);h.style.opacity=1};
+ $('#add').onclick=()=>{scrollTo(0,0);form({id:String(Date.now()),type:'id',priv:folder==P,folder:folder=='All'||folder==P?'':folder})};
+ $('#more').onclick=()=>{const v=sheet(`<button data-a="e">${ic('up')}Export cards</button><button data-a="i">${ic('down2')}Import backup</button><button data-a="f">${ic('face')}Turn on Face ID</button><button data-a="p">${ic('lock')}Change passcode</button>`);
   [['e',backup],['i',()=>pick(restore,'*/*')],['f',faceOn],['p',changePass]].forEach(([n,f])=>btn(v,n,()=>{v.remove();f()}))};
 }
 function show(c,start){
+ if(c.priv&&!pkey)return home();
  scrollTo(0,0);const t=T[c.type];
  app.innerHTML=`<header>${ib('done','down','Close')}${ib('edit','edit','Edit')}</header><h2 dir="auto">${esc(c.name)}</h2>
  ${cardHTML(c,t.w+'/'+t.h,'card scene')}
@@ -207,6 +244,7 @@ function show(c,start){
 }
 const orig=new WeakMap,KIND={id:['card','ID / Licence','National ID'],passport:['book','Passport','Passport'],a4:['doc','A4 paper','Document']};
 function form(c){
+ if(c.priv&&!pkey)return home();
  if(!orig.has(c))orig.set(c,JSON.stringify(c));
  const slot=(k,label)=>c[k]?`<h3>${label}</h3><div class="slot"><img src="${c[k]}"><div>${ib('cam-'+k,'camera','Retake')}${ib('rot-'+k,'rotate','Turn upside down')}${ib('rm-'+k,'trash','Remove','red')}</div></div>`:`<h3>${label}</h3><button class="slot empty" id="cam-${k}">${ic('camera')}Scan ${k}</button><button class="paste" id="paste-${k}">Paste iPhone cut-out</button>`;
  app.innerHTML=`<header>${ib('x','x','Cancel')}<b>${c.front&&cards.some(k=>k.id==c.id)?'Edit card':'New card'}</b>${c.front&&c.back?ib('swap','swap','Swap front and back'):'<span style="width:44px"></span>'}</header>
@@ -214,7 +252,7 @@ function form(c){
  ${slot('front','Front')}${slot('back','Back (optional)')}
  <h3>Details</h3><div class="group"><input id="name" dir="auto" placeholder="Name (e.g. ${KIND[c.type][2]})" value="${esc(c.name)}"><input id="num" dir="auto" placeholder="Number" value="${esc(c.num)}"><textarea id="note" dir="auto" rows="2" placeholder="Notes">${esc(c.note)}</textarea></div>
  <h3>Expiry date</h3><div class="group"><input id="exp" type="date" value="${esc(c.exp)}"></div><p id="left"></p>
- <h3>Folder</h3><div class="group"><input id="folder" dir="auto" placeholder="New or existing folder" value="${esc(c.folder)}"></div><div class="chips">${[...new Set(['Personal','Work','Family',...cards.map(k=>k.folder).filter(Boolean)])].map(f=>`<button dir="auto" class="${f==c.folder?'on':''}">${esc(f)}</button>`).join('')}</div>
+ <h3>Folder</h3><div class="group"><input id="folder" dir="auto" placeholder="New or existing folder" value="${esc(c.folder)}"></div><div class="chips">${[...new Set(['Personal','Work','Family',...cards.filter(k=>!k.priv).map(k=>k.folder).filter(Boolean)])].map(f=>`<button dir="auto" class="${f==c.folder?'on':''}">${esc(f)}</button>`).join('')}</div>
  <button class="main save" id="ok" ${c.front?'':'disabled'}>Save card</button>`;
  const read=()=>['name','folder','num','exp','note'].forEach(k=>c[k]=$('#'+k).value.trim()),again=()=>{const y=scrollY;form(c);scrollTo(0,y)};
  const left=()=>{const v=$('#exp').value,n=Math.ceil((new Date(v)-Date.now())/864e5);$('#left').textContent=!v?'':n<0?'This card has expired':`Expires in ${n} days`};left();$('#exp').onchange=left;
@@ -229,7 +267,7 @@ function form(c){
  $('#x').onclick=()=>{read();const o=JSON.parse(orig.get(c));if(['front','back','name','num','note','exp'].some(k=>(c[k]||'')!=(o[k]||''))&&!confirm('Discard your changes?'))return;home()};
  $('#ok').onclick=async()=>{read();c.name||=KIND[c.type][2];try{await save(c)}catch(e){return alert('Could not save: storage may be full')}cards=[...cards.filter(k=>k.id!=c.id),c];home()};
 }
-function pick(fn,type){const i=document.createElement('input');i.type='file';i.accept=type;i.onchange=()=>i.files[0]&&fn(i.files[0]);i.click()}
+function pick(fn,type){const i=document.createElement('input');i.type='file';i.accept=type;i.onchange=()=>{excuse=false;i.files[0]&&fn(i.files[0])};i.oncancel=()=>excuse=false;excuse=true;i.click()}
 function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
 
 let CV,cvLoad;
@@ -309,6 +347,7 @@ async function camera(c,side){
   q('#torch').hidden=!track.getCapabilities?.().torch;loadAI().catch(()=>{}).then(loadCV).catch(()=>{}).then(scan)}catch(e){alert('Camera not available. Tap the photos icon instead.')}
 }
 async function crop(file,c,side,box){
+ if(c.priv&&!pkey)return home();
  let img=file;if(file instanceof Blob){img=new Image;img.src=URL.createObjectURL(file);await img.decode()}
  const k=Math.min(1,2600/Math.max(img.width,img.height));let src=canvas(img.width*k,img.height*k),pts=[],gap=0,drag=-1;
  src.getContext('2d').drawImage(img,0,0,src.width,src.height);if(img.src)URL.revokeObjectURL(img.src);
@@ -396,22 +435,39 @@ function enhance(c){
 }
 async function share(blob,name){
  const f=new File([blob],name,{type:blob.type});
- if(navigator.canShare?.({files:[f]}))try{return await navigator.share({files:[f]})}catch(e){if(e.name=='AbortError')return}
+ if(navigator.canShare?.({files:[f]}))try{excuse=true;return await navigator.share({files:[f]})}catch(e){if(e.name=='AbortError')return}finally{excuse=false}
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
 }
+async function bundle(list,label){
+ const p=prompt(label+' (8 or more characters)');if(p==null)return null;if(p.length<8){alert('Use 8 or more characters');return null}
+ const salt=rnd(16),k=await derive(p,salt),items=[];for(const c of list)items.push({id:c.id,...await seal(c,k)});
+ return{p,salt:b64(salt),check:await seal('ok',k),items};
+}
 async function backup(){
- const p=prompt('Password for this backup file (8 or more characters, letters are best)');if(p==null)return;if(p.length<8)return alert('Use 8 or more characters');
- const salt=rnd(16),k=await derive(p,salt),items=[];for(const c of cards)items.push({id:c.id,...await seal(c,k)});
- const blob=new Blob([JSON.stringify({salt:b64(salt),check:await seal('ok',k),items})],{type:'text/plain'});
- const v=sheet('<button class="main" data-a="go">Save backup file</button>');btn(v,'go',()=>{share(blob,`wallet-backup-${new Date().toISOString().slice(0,10)}.txt`);v.remove()});
+ const include=!!await get('pmeta')&&confirm('Include private cards in this backup? OK = include, Cancel = leave out');
+ const run=async()=>{
+  const main=await bundle(cards.filter(c=>!c.priv),'Password for this backup file');if(!main)return;
+  if(include){const x=await bundle(cards.filter(c=>c.priv),'A different password for the private cards');if(!x)return;if(x.p==main.p)return alert('The two passwords must differ');delete x.p;main.priv=x}
+  delete main.p;const blob=new Blob([JSON.stringify(main)],{type:'text/plain'});
+  const v=sheet(`<p>${include?'Includes':'Does NOT include'} private cards.</p><button class="main" data-a="go">Save backup file</button>`);btn(v,'go',()=>{share(blob,`wallet-backup-${new Date().toISOString().slice(0,10)}.txt`);v.remove()});
+ };
+ include?openPrivate(run):run();
+}
+async function take(part,label,priv){
+ const p=prompt(label);if(!p)return 0;const k=await derive(p,un(part.salt));await open(part.check,k);let n=0;
+ for(const r of part.items){const c=await open(r,k);if(priv)c.priv=true;else{if((await get(c.id))?.priv)continue;delete c.priv}await save(c);cards=[...cards.filter(x=>x.id!=c.id),c];n++}
+ return n;
 }
 async function restore(file){try{
- const j=JSON.parse(await file.text()),p=prompt('Password of this backup file');if(!p)return;
- const k=await derive(p,un(j.salt));await open(j.check,k);
- for(const r of j.items){const c=await open(r,k);await save(c);cards=[...cards.filter(x=>x.id!=c.id),c]}
- alert('Imported '+j.items.length+' cards');home();
-}catch(e){alert('Import failed: wrong passcode or damaged file')}}
-let away=0;document.onvisibilitychange=()=>{if(document.hidden)away=Date.now();else if(key&&away&&Date.now()-away>120000)location.reload()};
+ const j=JSON.parse(await file.text());let n=await take(j,'Password of this backup file');
+ if(j.priv){if(pkey)n+=await take(j.priv,'Password for the private cards',true);else alert('This file also has private cards. Unlock Private first, then import it again.')}
+ alert('Imported '+n+' cards');home();
+}catch(e){alert('Import failed: wrong password or damaged file')}}
+let away=0;
+document.addEventListener('pointerdown',()=>excuse=false,true);
+document.onvisibilitychange=()=>{
+ if(document.hidden){away=Date.now();if(pkey){if(excuse)document.body.classList.add('shield');else lockPrivate()}}
+ else{document.body.classList.remove('shield');if(key&&away&&Date.now()-away>120000)location.reload();else if(away&&Date.now()-away>60000)lockPrivate();away=0}};
 const req=indexedDB.open('wallet',1);req.onupgradeneeded=()=>req.result.createObjectStore('s',{keyPath:'id'});req.onsuccess=()=>{db=req.result;lock()};
 navigator.serviceWorker?.register('sw.js');
 </script></body></html>
