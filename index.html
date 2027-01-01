@@ -11,7 +11,7 @@ button.main{background:#0a84ff}.chips{display:flex;gap:8px;overflow-x:auto;margi
 .stack .card+.card{margin-top:-28%}.flip{position:relative;transform-style:preserve-3d;transition:transform .5s}
 .face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden;background:#333;box-shadow:0 -4px 16px #000a}.face+.face{transform:rotateY(180deg)}
 .face img{width:100%;height:100%;object-fit:cover;pointer-events:none}.scene{position:relative;top:0!important;margin:24px 0}
-canvas.edit{display:block;max-width:100%;margin:12px auto;touch-action:none}p{color:#999}
+canvas.edit{display:block;max-width:100%;margin:12px auto;touch-action:pan-y;-webkit-touch-callout:none}p{color:#999}
 .card{-webkit-touch-callout:none}.card.lift{z-index:9;filter:brightness(1.15)}
 .veil{position:fixed;inset:0;z-index:20;background:#000a;display:flex;align-items:flex-end}.sheet{width:100%;background:#111;border-radius:20px 20px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);display:grid;gap:8px}
 .view{position:fixed;inset:0;z-index:30;background:#000;touch-action:none;display:flex;align-items:center;justify-content:center;overflow:hidden}.view img{max-width:100%;max-height:100%}
@@ -60,7 +60,7 @@ async function lock(){
  const enter=async v=>{busy=true;try{
    const salt=m?un(m.salt):rnd(16),k=await derive(v,salt);
    if(m){await open(m.check,k);if(!m.len&&/^\d{6}$/.test(v))await put({...m,len:6})}else await put({id:'meta',salt:b64(salt),check:await seal('ok',k),len:6});
-   key=k;cards=await Promise.all((await all()).map(r=>open(r)));pass=v;navigator.storage?.persist?.();home();loadCV().catch(()=>{});
+   key=k;cards=await Promise.all((await all()).map(r=>open(r)));pass=v;navigator.storage?.persist?.();home();loadCV().then(loadAI).catch(()=>{});
   }catch(e){p='';dots();$('#t').textContent='Wrong passcode. Try again'}busy=false};
  app.querySelectorAll('.pad button:not(.txt)').forEach(b=>b.onclick=()=>{if(busy||(auto&&p.length>=6))return;p+=b.textContent;dots();
   if(!auto||p.length<6)return;
@@ -245,6 +245,33 @@ function findQuad(m){
   cn.delete();hull.delete();poly.delete()}
  [gray,e,k,list,h].forEach(x=>x.delete());return best;
 }
+let AI,aiLoad,queue=Promise.resolve();
+function loadAI(){return aiLoad||=new Promise((ok,no)=>{const s=document.createElement('script');s.src='ort.wasm.min.js';s.onerror=no;s.onload=ok;document.head.append(s)})
+ .then(async()=>{ort.env.wasm.numThreads=1;ort.env.wasm.wasmPaths=new URL('./',location.href).href;AI=await ort.InferenceSession.create('corners.onnx')}).catch(e=>{aiLoad=null;throw e})}
+const order=p=>{const x=p.reduce((n,a)=>n+a[0],0)/4,y=p.reduce((n,a)=>n+a[1],0)/4,q=[...p].sort((a,b)=>Math.atan2(a[1]-y,a[0]-x)-Math.atan2(b[1]-y,b[0]-x)),i=q.map(a=>a[0]+a[1]),f=i.indexOf(Math.min(...i));return[...q.slice(f),...q.slice(0,f)]};
+// Trained model: one heatmap per corner, on a 256px padded copy of the region.
+async function corners(src,[rx,ry,rw,rh]){
+ const S=256,k=S/Math.max(rw,rh),ox=(S-rw*k)/2,oy=(S-rh*k)/2,g=canvas(S,S).getContext('2d');g.fillRect(0,0,S,S);g.drawImage(src,rx,ry,rw,rh,ox,oy,rw*k,rh*k);
+ const d=g.getImageData(0,0,S,S).data,inp=new Float32Array(3*S*S);for(let i=0;i<S*S;i++)for(let n=0;n<3;n++)inp[n*S*S+i]=d[i*4+n]/255;
+ const job=queue.then(()=>AI.run({[AI.inputNames[0]]:new ort.Tensor('float32',inp,[1,3,S,S])}));queue=job.catch(()=>{});
+ const o=(await job)[AI.outputNames[0]],m=o.dims[2],pts=[];
+ for(let c=0;c<4;c++){const a=o.data.subarray(c*m*m,(c+1)*m*m);let top=0,x=0,y=0,w=0;for(const v of a)if(v>top)top=v;if(top<.3)return null;
+  for(let i=0;i<a.length;i++)if(a[i]>top*.5){x+=(i%m+.5)*a[i];y+=((i/m|0)+.5)*a[i];w+=a[i]}
+  pts.push([rx+(x/w*S/m-ox)/k,ry+(y/w*S/m-oy)/k])}
+ return order(pts);
+}
+const bounds=(q,pad,W,H)=>{const x=q.map(p=>p[0]),y=q.map(p=>p[1]),w=Math.max(...x)-Math.min(...x),h=Math.max(...y)-Math.min(...y),X=Math.max(0,Math.min(...x)-w*pad),Y=Math.max(0,Math.min(...y)-h*pad);return[X,Y,Math.min(W-X,w*(1+2*pad)),Math.min(H-Y,h*(1+2*pad))]};
+// Model first, then pixel-level refinement only if it agrees with the model.
+async function locate(src,box){
+ const W=src.width,H=src.height,t=canvas(100,100).getContext('2d');t.drawImage(src,0,0,100,100);
+ if(t.getImageData(0,0,100,100).data.filter((v,i)=>i%4==3&&v<128).length>300)return{...detect(src,box),how:'cut-out'};
+ let q=null;
+ try{await loadAI();q=await corners(src,[0,0,W,H]);if(q)q=await corners(src,bounds(q,.15,W,H))||q}catch(e){}
+ if(!q)return{...detect(src,box),how:'basic method'};
+ if(CV){const b=bounds(q,0,W,H),f=detect(src,[b[0]/W,b[1]/H,b[2]/W,b[3]/H],true),tol=Math.hypot(q[1][0]-q[0][0],q[1][1]-q[0][1])*.025;
+  if(!f.fail&&f.pts.every(p=>q.some(a=>Math.hypot(a[0]-p[0],a[1]-p[1])<tol)))return{...f,how:'smart model, refined'}}
+ return{pts:q,gap:0,how:'smart model'};
+}
 async function camera(c,side){
  const t=T[c.type],v=document.createElement('div');v.className='view cam';
  v.innerHTML=`<video autoplay muted playsinline></video><span class="guide" style="aspect-ratio:${t.w}/${t.h};${c.type=='a4'?'width:min(80vw,45vh)':''}"></span><svg class="out"><polygon></polygon></svg><span class="hint">Place it on a plain, darker surface</span>
@@ -264,10 +291,13 @@ async function camera(c,side){
   video.style.transform=`scale(${digital})`;steady=0});
  q('#auto').onclick=()=>{auto=!auto;q('#auto').classList.toggle('on',auto);steady=0};
  q('#torch').onclick=()=>{torch=!torch;track.applyConstraints({advanced:[{torch}]});q('#torch').classList.toggle('on',torch)};
- function scan(){
+ let slow=0;
+ async function scan(){
   if(closed)return;
-  if(CV&&video.videoWidth){const{W,H,a,k,ox,oy}=view(),s=400/W,small=canvas(400,H*s);small.getContext('2d').drawImage(video,0,0,small.width,small.height);
-   const m=CV.imread(small),p=findQuad(m);m.delete();let good=false;
+  if((AI||CV)&&video.videoWidth){const{W,H,a,k,ox,oy}=view(),s=400/W,small=canvas(400,H*s);small.getContext('2d').drawImage(video,0,0,small.width,small.height);
+   let p=null,good=false;
+   if(AI&&slow<3){const t0=performance.now();try{p=await corners(small,[0,0,small.width,small.height])}catch(e){}if(performance.now()-t0>700)slow++;if(closed)return}
+   else if(CV){const m=CV.imread(small);p=findQuad(m);m.delete()}
    if(p){const scr=p.map(([x,y])=>[x/s*k+ox,y/s*k+oy]),g=q('.guide').getBoundingClientRect(),mx=scr.reduce((n,p)=>n+p[0],0)/4+a.left,my=scr.reduce((n,p)=>n+p[1],0)/4+a.top,
      xs=scr.map(p=>p[0]),ys=scr.map(p=>p[1]);
     good=mx>g.left&&mx<g.right&&my>g.top&&my<g.bottom&&(Math.max(...xs)-Math.min(...xs))*(Math.max(...ys)-Math.min(...ys))>g.width*g.height*.4;
@@ -276,11 +306,11 @@ async function camera(c,side){
    q('.hint').textContent=good?'Hold still':'Fit it inside the frame';if(auto&&steady>=5)return take()}
   setTimeout(scan,200)}
  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}}});if(closed)return close();video.srcObject=stream;track=stream.getVideoTracks()[0];
-  q('#torch').hidden=!track.getCapabilities?.().torch;loadCV().then(scan).catch(()=>{})}catch(e){alert('Camera not available. Tap the photos icon instead.')}
+  q('#torch').hidden=!track.getCapabilities?.().torch;loadAI().catch(()=>{}).then(loadCV).catch(()=>{}).then(scan)}catch(e){alert('Camera not available. Tap the photos icon instead.')}
 }
 async function crop(file,c,side,box){
  let img=file;if(file instanceof Blob){img=new Image;img.src=URL.createObjectURL(file);await img.decode()}
- const k=Math.min(1,2600/Math.max(img.width,img.height));let src=canvas(img.width*k,img.height*k),pts,gap=0,drag=-1;
+ const k=Math.min(1,2600/Math.max(img.width,img.height));let src=canvas(img.width*k,img.height*k),pts=[],gap=0,drag=-1;
  src.getContext('2d').drawImage(img,0,0,src.width,src.height);if(img.src)URL.revokeObjectURL(img.src);
  app.innerHTML='<p>Finding the edges…</p>';try{await Promise.race([loadCV(),new Promise((_,no)=>setTimeout(no,20000))])}catch(e){}await new Promise(r=>setTimeout(r,50));
  app.innerHTML=`<p>Check the dots sit on the four corners. Drag to adjust.</p><canvas class="edit"></canvas><label>Corner rounding <input type="range" id="rad" min="0" max="90"></label><label><input type="checkbox" id="en" checked style="width:auto"> Enhance</label>
@@ -288,13 +318,17 @@ async function crop(file,c,side,box){
  const v=$('canvas'),g=v.getContext('2d');
  const draw=()=>{g.drawImage(src,0,0);g.strokeStyle=g.fillStyle='#0a84ff';g.lineWidth=v.width/200;g.beginPath();pts.forEach(p=>g.lineTo(...p));g.closePath();g.stroke();pts.forEach(p=>{g.beginPath();g.arc(...p,v.width/90,0,7);g.fill()});
   if(drag>=0){const[x,y]=pts[drag],R=v.width/6,cx=x<v.width/2?v.width-R:R,cy=R;g.save();g.beginPath();g.arc(cx,cy,R,0,7);g.clip();g.fillStyle='#000';g.fill();g.drawImage(src,x-R/3,y-R/3,R/1.5,R/1.5,cx-R,cy-R,R*2,R*2);g.fillStyle='#0a84ff';g.fillRect(cx-R/4,cy-1,R/2,3);g.fillRect(cx-1,cy-R/4,3,R/2);g.restore()}};
- const reset=()=>{v.width=src.width;v.height=src.height;const f=detect(src,box);pts=f.pts;gap=f.gap;draw();
+ const reset=async()=>{v.width=src.width;v.height=src.height;pts=[];g.drawImage(src,0,0);$('#ok').disabled=true;
+  const f=await locate(src,box);if(!v.isConnected)return;pts=f.pts;gap=f.gap;draw();$('#ok').disabled=false;$('p').textContent=`Found by: ${f.how}. Drag a dot if needed.`;
   const t=T[c.type],w=Math.hypot(pts[1][0]-pts[0][0],pts[1][1]-pts[0][1]),r=gap/.414*t.w/w;
   $('#rad').value=Math.min(90,Math.round(c.type=='id'?Math.max(38,r):r<12?0:r))};reset();
  const at=e=>{const r=v.getBoundingClientRect();return[(e.clientX-r.left)*v.width/r.width,(e.clientY-r.top)*v.height/r.height]};
- v.onpointerdown=e=>{const q=at(e),d=pts.map(p=>Math.hypot(p[0]-q[0],p[1]-q[1]));drag=d.indexOf(Math.min(...d));v.setPointerCapture(e.pointerId)};
+ // A touch near a dot drags it; anywhere else on the photo scrolls the page.
+ const near=e=>{const q=at(e),d=pts.map(p=>Math.hypot(p[0]-q[0],p[1]-q[1])),m=Math.min(...d);return m<36*v.width/v.getBoundingClientRect().width?d.indexOf(m):-1};
+ v.addEventListener('touchstart',e=>{if(near(e.touches[0])>=0)e.preventDefault()},{passive:false});
+ v.onpointerdown=e=>{drag=near(e);if(drag>=0){v.setPointerCapture(e.pointerId);draw()}};
  v.onpointermove=e=>{if(drag>=0){pts[drag]=at(e);draw()}};v.onpointerup=v.onpointercancel=()=>{drag=-1;draw()};
- $('#rot').onclick=()=>{const n=canvas(src.height,src.width),h=n.getContext('2d');h.translate(n.width,0);h.rotate(Math.PI/2);h.drawImage(src,0,0);src=n;reset()};
+ $('#rot').onclick=()=>{const n=canvas(src.height,src.width),h=n.getContext('2d');h.translate(n.width,0);h.rotate(Math.PI/2);h.drawImage(src,0,0);src=n;box=null;reset()};
  $('#x').onclick=()=>form(c);
  $('#ok').onclick=()=>{const out=warp(src,pts,T[c.type]);if($('#en').checked)enhance(out);c[side+'R']=+$('#rad').value;c[side]=out.toDataURL('image/jpeg',.92);form(c)};
 }
@@ -309,7 +343,7 @@ function grab(cnv,box,out){
  for(let i=0;i<W*H;i++)out[i]=mask.data[i]==CV.GC_BGD||mask.data[i]==CV.GC_PR_BGD?1:0;
  [m,rgb,mask,b,f].forEach(x=>x.delete());
 }
-function detect(src,box){
+function detect(src,box,quiet){
  const W=400,H=Math.round(400*src.height/src.width),g=canvas(W,H).getContext('2d');g.filter='blur(1px)';g.drawImage(src,0,0,W,H);const d=g.getImageData(0,0,W,H).data,N=W*H,k=src.width/W;
  const edge=[[],[],[]];for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(x<5||y<5||x>W-6||y>H-6)for(let n=0;n<3;n++)edge[n].push(d[(y*W+x)*4+n]);
  const bg=edge.map(a=>a.sort((p,q)=>p-q)[a.length>>1]),dist=new Uint8Array(N),h=Array(256).fill(0);let sum=0;
@@ -324,7 +358,7 @@ function detect(src,box){
  for(let n=0;n<q.length;n++){const p=q[n];if(p%W)add(p-1);if(p%W<W-1)add(p+1);if(p>=W)add(p-W);if(p<N-W)add(p+W)}}
  let best=[];const seen=new Uint8Array(N);
  for(let i=0;i<N;i++){if(out[i]||seen[i])continue;const b=[i];seen[i]=1;for(let n=0;n<b.length;n++){const p=b[n];for(const j of[p-1,p+1,p-W,p+W])if(j>=0&&j<N&&!out[j]&&!seen[j]){seen[j]=1;b.push(j)}}if(b.length>best.length)best=b}
- if(best.length<N*.1||best.length>N*.97){alert('Edges not found. Drag the dots to the corners, or retake on a contrasting surface.');return{gap:0,pts:[[.08,.08],[.92,.08],[.92,.92],[.08,.92]].map(p=>[p[0]*src.width,p[1]*src.height])}}
+ if(best.length<N*.1||best.length>N*.97){if(!quiet)alert('Edges not found. Drag the dots to the corners, or retake on a contrasting surface.');return{fail:1,gap:0,pts:[[.08,.08],[.92,.08],[.92,.92],[.08,.92]].map(p=>[p[0]*src.width,p[1]*src.height])}}
  const all=best.map(i=>[i%W,i/W|0]),rim=best.filter(i=>out[i-1]||out[i+1]||out[i-W]||out[i+W]).map(i=>[i%W,i/W|0]);
  const rough=[p=>p[0]+p[1],p=>p[1]-p[0],p=>-p[0]-p[1],p=>p[0]-p[1]].map(f=>all.reduce((a,b)=>f(b)<f(a)?b:a));
  const lines=rough.map((a,i)=>{const b=rough[(i+1)%4],vx=b[0]-a[0],vy=b[1]-a[1],L=Math.hypot(vx,vy)||1;
