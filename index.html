@@ -32,6 +32,9 @@ h3{font-size:13px;color:#8e8e93;text-transform:uppercase;letter-spacing:.5px;mar
 .slot div{display:flex;justify-content:center;gap:12px;margin-top:8px}
 .group{background:#1c1c1e;border-radius:14px;overflow:hidden}.group input,.group textarea{display:block;width:100%;margin:0;border:0;border-radius:0;border-bottom:1px solid #333;background:none;color:#fff;font:inherit;padding:14px}
 .save{width:100%;margin-top:22px;padding:15px;font-weight:600}.save:disabled{opacity:.4}
+.cam svg.out{position:absolute;inset:0;width:100%;height:100%;stroke:#30d158;stroke-width:4;fill:#30d15833}
+.view.cam .opts{bottom:calc(env(safe-area-inset-bottom) + 108px);z-index:2}.opts button{min-width:52px;border-radius:22px;background:#000a}.opts .on{background:#fff;color:#000}
+.view.cam .hint{position:absolute;top:calc(env(safe-area-inset-top) + 16px);z-index:2;color:#fff;background:#000a;padding:8px 14px;border-radius:20px;font-size:14px}.paste{width:100%}
 </style></head><body><main id="app"></main><script>
 const I={plus:'M12 5v14M5 12h14',more:'M5 12h.01M12 12h.01M19 12h.01',down:'M6 9l6 6 6-6',x:'M6 6l12 12M18 6L6 18',check:'M5 13l4 4L19 7',edit:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',share:'M12 15V3M8 7l4-4 4 4M6 11H5v10h14V11h-1',copy:'M9 9h11v11H9zM5 15H4V4h11v1',trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',folder:'M3 6h6l2 2h10v11H3z',camera:'M3 8h4l2-3h6l2 3h4v11H3zM12 16a3 3 0 100-6 3 3 0 000 6',photo:'M4 5h16v14H4zM4 16l5-5 5 5 2-2 4 4M15 9h.01',rotate:'M20 12a8 8 0 11-3-6M17 2v5h-5',swap:'M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4',card:'M3 5h18v14H3zM7 10h4M7 14h10',book:'M6 3h13v18H6zM12.5 13a3 3 0 100-6 3 3 0 000 6M10 17h5',doc:'M6 3h8l4 4v14H6zM9 12h6M9 16h6',down2:'M12 4v11M8 11l4 4 4-4M5 20h14',up:'M12 16V5M8 9l4-4 4 4M5 20h14',face:'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9v1M15 9v1M12 9v4h-1M9 16q3 2 6 0',lock:'M5 11h14v10H5zM8 11V7a4 4 0 018 0v4',back:'M9 5h12v14H9l-6-7zM12 9l6 6M18 9l-6 6'};
 const ic=n=>`<svg viewBox="0 0 24 24"><path d="${I[n]}"/></svg>`,ib=(id,n,label,cls='')=>`<button class="ic ${cls}" id="${id}" aria-label="${label}">${ic(n)}</button>`;
@@ -205,7 +208,7 @@ function show(c,start){
 const orig=new WeakMap,KIND={id:['card','ID / Licence','National ID'],passport:['book','Passport','Passport'],a4:['doc','A4 paper','Document']};
 function form(c){
  if(!orig.has(c))orig.set(c,JSON.stringify(c));
- const slot=(k,label)=>c[k]?`<h3>${label}</h3><div class="slot"><img src="${c[k]}"><div>${ib('cam-'+k,'camera','Retake')}${ib('rot-'+k,'rotate','Turn upside down')}${ib('rm-'+k,'trash','Remove','red')}</div></div>`:`<h3>${label}</h3><button class="slot empty" id="cam-${k}">${ic('camera')}Scan ${k}</button>`;
+ const slot=(k,label)=>c[k]?`<h3>${label}</h3><div class="slot"><img src="${c[k]}"><div>${ib('cam-'+k,'camera','Retake')}${ib('rot-'+k,'rotate','Turn upside down')}${ib('rm-'+k,'trash','Remove','red')}</div></div>`:`<h3>${label}</h3><button class="slot empty" id="cam-${k}">${ic('camera')}Scan ${k}</button><button class="paste" id="paste-${k}">Paste iPhone cut-out</button>`;
  app.innerHTML=`<header>${ib('x','x','Cancel')}<b>${c.front&&cards.some(k=>k.id==c.id)?'Edit card':'New card'}</b>${c.front&&c.back?ib('swap','swap','Swap front and back'):'<span style="width:44px"></span>'}</header>
  <h3>Type</h3><div class="seg">${Object.entries(KIND).map(([k,v])=>`<button data-t="${k}" class="${c.type==k?'on':''}">${ic(v[0])}${v[1]}</button>`).join('')}</div>
  ${slot('front','Front')}${slot('back','Back (optional)')}
@@ -218,6 +221,7 @@ function form(c){
  app.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{read();c.type=b.dataset.t;again()});
  app.querySelectorAll('.chips button').forEach(b=>b.onclick=()=>{read();c.folder=c.folder==b.textContent?'':b.textContent;again()});
  ['front','back'].forEach(k=>{$('#cam-'+k).onclick=()=>{read();camera(c,k)};
+  $('#paste-'+k)?.addEventListener('click',async()=>{read();try{for(const item of await navigator.clipboard.read()){const type=item.types.find(t=>t.startsWith('image/'));if(type)return crop(await item.getType(type),c,k)}alert('No image copied yet')}catch(e){alert('Could not paste the image')}});
   if(!c[k])return;
   $('#rm-'+k).onclick=()=>{read();delete c[k];delete c[k+'R'];again()};
   $('#rot-'+k).onclick=async()=>{read();const i=new Image;i.src=c[k];await i.decode();const v=canvas(i.width,i.height),g=v.getContext('2d');g.translate(i.width,i.height);g.rotate(Math.PI);g.drawImage(i,0,0);c[k]=v.toDataURL('image/jpeg',.92);again()}});
@@ -231,15 +235,48 @@ function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height
 let CV,cvLoad;
 function loadCV(){return cvLoad||=new Promise((ok,no)=>{const s=document.createElement('script');s.src='opencv.js';s.onerror=()=>{cvLoad=null;no()};
  s.onload=()=>{const m=window.cv,done=x=>{CV=x;ok()};if(m instanceof Promise)m.then(done);else if(m.Mat)done(m);else m.onRuntimeInitialized=()=>done(m)};document.head.append(s)})}
+// Finds the largest four-cornered outline in an image.
+function findQuad(m){
+ const gray=new CV.Mat(),e=new CV.Mat(),k=CV.Mat.ones(3,3,CV.CV_8U),list=new CV.MatVector(),h=new CV.Mat();
+ CV.cvtColor(m,gray,CV.COLOR_RGBA2GRAY);CV.GaussianBlur(gray,gray,new CV.Size(5,5),0);CV.Canny(gray,e,30,90);CV.dilate(e,e,k);CV.findContours(e,list,h,CV.RETR_LIST,CV.CHAIN_APPROX_SIMPLE);
+ let best=null,top=m.cols*m.rows*.12;
+ for(let i=0;i<list.size();i++){const cn=list.get(i),hull=new CV.Mat(),poly=new CV.Mat();CV.convexHull(cn,hull);const area=CV.contourArea(hull);
+  if(area>top&&area<m.cols*m.rows*.95)for(const eps of[.02,.04]){CV.approxPolyDP(hull,poly,eps*CV.arcLength(hull,true),true);if(poly.rows==4){top=area;best=[0,1,2,3].map(n=>[poly.data32S[n*2],poly.data32S[n*2+1]]);break}}
+  cn.delete();hull.delete();poly.delete()}
+ [gray,e,k,list,h].forEach(x=>x.delete());return best;
+}
 async function camera(c,side){
  const t=T[c.type],v=document.createElement('div');v.className='view cam';
- v.innerHTML=`<video autoplay muted playsinline></video><span class="guide" style="aspect-ratio:${t.w}/${t.h};${c.type=='a4'?'width:min(80vw,45vh)':''}"></span><div class="bar"><button class="ic" aria-label="Cancel">${ic('x')}</button><button class="shot" aria-label="Capture"></button><button class="ic" aria-label="Photos">${ic('photo')}</button></div>`;
- document.body.append(v);const video=v.querySelector('video'),[no,shot,lib]=v.querySelectorAll('button');let stream,closed=false;
+ v.innerHTML=`<video autoplay muted playsinline></video><span class="guide" style="aspect-ratio:${t.w}/${t.h};${c.type=='a4'?'width:min(80vw,45vh)':''}"></span><svg class="out"><polygon></polygon></svg><span class="hint">Place it on a plain, darker surface</span>
+ <div class="opts"><button data-z="1" class="on">1×</button><button data-z="2">2×</button><button data-z="3">3×</button><button id="auto" class="on">Auto</button><button id="torch" hidden>Light</button></div>
+ <div class="bar"><button class="ic" id="no" aria-label="Cancel">${ic('x')}</button><button class="shot" id="shot" aria-label="Capture"></button><button class="ic" id="lib" aria-label="Photos">${ic('photo')}</button></div>`;
+ document.body.append(v);const q=n=>v.querySelector(n),video=q('video'),poly=q('polygon');let stream,track,closed=false,auto=true,zoom=1,digital=1,prev,steady=0,torch=false;
  const close=()=>{closed=true;stream?.getTracks().forEach(k=>k.stop());v.remove()};
- no.onclick=close;lib.onclick=()=>pick(f=>{close();crop(f,c,side)},'image/*');
- shot.onclick=()=>{if(!video.videoWidth)return;const W=video.videoWidth,H=video.videoHeight,a=video.getBoundingClientRect(),g=v.querySelector('.guide').getBoundingClientRect(),k=Math.max(a.width/W,a.height/H),ox=(a.width-W*k)/2,oy=(a.height-H*k)/2;
-  const full=canvas(W,H);full.getContext('2d').drawImage(video,0,0);const box=[(g.left-a.left-ox)/k/W,(g.top-a.top-oy)/k/H,g.width/k/W,g.height/k/H];close();crop(full,c,side,box)};
- try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}}});if(closed)return close();video.srcObject=stream}catch(e){alert('Camera not available. Tap Photos instead.')}
+ q('#no').onclick=close;q('#lib').onclick=()=>pick(f=>{close();crop(f,c,side)},'image/*');
+ // Maps video pixels to screen pixels.
+ const view=()=>{const W=video.videoWidth,H=video.videoHeight,a=v.getBoundingClientRect(),k=Math.max(a.width/W,a.height/H)*digital;return{W,H,a,k,ox:(a.width-W*k)/2,oy:(a.height-H*k)/2}};
+ const take=()=>{if(closed||!video.videoWidth)return;const{W,H,a,k,ox,oy}=view(),g=q('.guide').getBoundingClientRect(),full=canvas(W,H);full.getContext('2d').drawImage(video,0,0);
+  const box=[(g.left-a.left-ox)/k/W,(g.top-a.top-oy)/k/H,g.width/k/W,g.height/k/H];close();crop(full,c,side,box)};
+ q('#shot').onclick=take;
+ v.querySelectorAll('[data-z]').forEach(b=>b.onclick=async()=>{zoom=+b.dataset.z;v.querySelectorAll('[data-z]').forEach(x=>x.classList.toggle('on',x==b));
+  const r=track?.getCapabilities?.().zoom;digital=1;
+  try{if(!r||r.max<zoom)throw 0;await track.applyConstraints({advanced:[{zoom}]})}catch(e){digital=zoom}
+  video.style.transform=`scale(${digital})`;steady=0});
+ q('#auto').onclick=()=>{auto=!auto;q('#auto').classList.toggle('on',auto);steady=0};
+ q('#torch').onclick=()=>{torch=!torch;track.applyConstraints({advanced:[{torch}]});q('#torch').classList.toggle('on',torch)};
+ function scan(){
+  if(closed)return;
+  if(CV&&video.videoWidth){const{W,H,a,k,ox,oy}=view(),s=400/W,small=canvas(400,H*s);small.getContext('2d').drawImage(video,0,0,small.width,small.height);
+   const m=CV.imread(small),p=findQuad(m);m.delete();let good=false;
+   if(p){const scr=p.map(([x,y])=>[x/s*k+ox,y/s*k+oy]),g=q('.guide').getBoundingClientRect(),mx=scr.reduce((n,p)=>n+p[0],0)/4+a.left,my=scr.reduce((n,p)=>n+p[1],0)/4+a.top,
+     xs=scr.map(p=>p[0]),ys=scr.map(p=>p[1]);
+    good=mx>g.left&&mx<g.right&&my>g.top&&my<g.bottom&&(Math.max(...xs)-Math.min(...xs))*(Math.max(...ys)-Math.min(...ys))>g.width*g.height*.4;
+    poly.setAttribute('points',good?scr.join(' '):'')}else poly.setAttribute('points','');
+   const same=good&&prev&&p.every(a=>prev.some(b=>Math.hypot(a[0]-b[0],a[1]-b[1])<6));prev=good?p:null;steady=same?steady+1:0;
+   q('.hint').textContent=good?'Hold still':'Fit it inside the frame';if(auto&&steady>=5)return take()}
+  setTimeout(scan,200)}
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}}});if(closed)return close();video.srcObject=stream;track=stream.getVideoTracks()[0];
+  q('#torch').hidden=!track.getCapabilities?.().torch;loadCV().then(scan).catch(()=>{})}catch(e){alert('Camera not available. Tap the photos icon instead.')}
 }
 async function crop(file,c,side,box){
  let img=file;if(file instanceof Blob){img=new Image;img.src=URL.createObjectURL(file);await img.decode()}
@@ -279,7 +316,10 @@ function detect(src,box){
  for(let i=0;i<N;i++){const v=dist[i]=Math.max(...bg.map((b,n)=>Math.abs(d[i*4+n]-b)));h[v]++;sum+=v}
  let n0=0,s0=0,top=0,th=40;for(let t=0;t<256;t++){n0+=h[t];s0+=t*h[t];if(!n0||n0==N)continue;const v=n0*(N-n0)*(s0/n0-(sum-s0)/(N-n0))**2;if(v>top){top=v;th=t}}
  th=Math.max(18,th*.8);
- const out=new Uint8Array(N),q=[];if(CV)grab(g.canvas,box,out);else{const add=i=>{if(!out[i]&&dist[i]<=th){out[i]=1;q.push(i)}};
+ const out=new Uint8Array(N),q=[];let clear=0;for(let i=0;i<N;i++)if(d[i*4+3]<128){out[i]=1;clear++}
+ if(clear>N*.03){}else if(CV){out.fill(0);const m=CV.imread(g.canvas),p=findQuad(m);m.delete();
+  if(p){const x=p.map(a=>a[0]/W),y=p.map(a=>a[1]/H);box=[Math.min(...x),Math.min(...y),Math.max(...x)-Math.min(...x),Math.max(...y)-Math.min(...y)]}
+  grab(g.canvas,box,out)}else{out.fill(0);const add=i=>{if(!out[i]&&dist[i]<=th){out[i]=1;q.push(i)}};
  for(let x=0;x<W;x++){add(x);add(N-1-x)}for(let y=0;y<H;y++){add(y*W);add(y*W+W-1)}
  for(let n=0;n<q.length;n++){const p=q[n];if(p%W)add(p-1);if(p%W<W-1)add(p+1);if(p>=W)add(p-W);if(p<N-W)add(p+W)}}
  let best=[];const seen=new Uint8Array(N);
