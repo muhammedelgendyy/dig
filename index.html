@@ -1,0 +1,153 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000"><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png"><title>Wallet</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#000;color:#fff;font:17px -apple-system,sans-serif;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 24px)}
+h1{margin:0;font-size:34px}header,.row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+button,input,select{font:inherit;border:0;border-radius:12px;padding:11px 14px;background:#1c1c1e;color:#fff}input,select{width:100%;margin:5px 0}
+button.main{background:#0a84ff}.chips{display:flex;gap:8px;overflow-x:auto;margin:14px 0}.chips button{white-space:nowrap;border-radius:20px}.chips .on{background:#fff;color:#000}
+.card{position:relative;aspect-ratio:1.586;border-radius:4% / 6.3%;overflow:hidden;background:#333;box-shadow:0 -4px 14px #0009}.stack .card+.card{margin-top:-47%}
+.card img,.face img{width:100%;height:100%;object-fit:cover}.card b{position:absolute;top:0;left:0;right:0;padding:8px 14px;background:linear-gradient(#000c,#0000)}
+.scene{perspective:1200px;touch-action:pan-y;margin:24px 0}.flip{position:relative;transform-style:preserve-3d;transition:transform .5s}
+.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:4% / 6.3%;overflow:hidden}.face+.face{transform:rotateY(180deg)}
+canvas.edit{display:block;max-width:100%;margin:12px auto;touch-action:none}p{color:#999}
+</style></head><body><main id="app"></main><script>
+const $=s=>document.querySelector(s),app=$('#app'),enc=new TextEncoder,dec=new TextDecoder;
+const T={id:{w:1012,h:638,r:38},passport:{w:1476,h:1039,r:37},a4:{w:1240,h:1754,r:0}};
+let db,key,pass,cards=[],folder='All';
+const b64=b=>{let u=new Uint8Array(b),s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(s)},un=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)),rnd=n=>crypto.getRandomValues(new Uint8Array(n));
+const esc=s=>String(s||'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const idb=(mode,fn)=>new Promise((ok,no)=>{const t=db.transaction('s',mode),r=fn(t.objectStore('s'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)});
+const get=id=>idb('readonly',s=>s.get(id)),put=v=>idb('readwrite',s=>s.put(v));
+const derive=async(p,salt)=>crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveKey']),{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+const seal=async(o,k=key)=>{const iv=rnd(12);return{iv:b64(iv),data:b64(await crypto.subtle.encrypt({name:'AES-GCM',iv},k,enc.encode(JSON.stringify(o))))}};
+const open=async(r,k=key)=>JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un(r.iv)},k,un(r.data))));
+const all=async()=>(await idb('readonly',s=>s.getAll())).filter(r=>r.id!='meta'&&r.id!='face');
+const save=async c=>put({id:c.id,...await seal(c)});
+
+async function lock(){
+ const m=await get('meta'),f=await get('face');
+ app.innerHTML=`<h1>Wallet</h1><p>${m?'Enter your passcode':'Create a passcode (6 or more characters). If you forget it, your cards cannot be recovered.'}</p>
+ <input id="p" type="password" placeholder="Passcode">${m?'':'<input id="p2" type="password" placeholder="Repeat passcode">'}<button class="main" id="go">${m?'Unlock':'Create'}</button> ${f?'<button id="fid">Use Face ID</button>':''}`;
+ const enter=async p=>{try{
+   const salt=m?un(m.salt):rnd(16),k=await derive(p,salt);
+   if(m)await open(m.check,k);else await put({id:'meta',salt:b64(salt),check:await seal('ok',k)});
+   key=k;pass=p;cards=await Promise.all((await all()).map(r=>open(r)));navigator.storage?.persist?.();home();
+  }catch(e){alert('Wrong passcode or unreadable data')}};
+ $('#go').onclick=()=>{const p=$('#p').value;if(!m&&(p.length<6||p!=$('#p2').value))return alert('Use 6+ characters and repeat it exactly');enter(p)};
+ if(f)$('#fid').onclick=async()=>{try{await enter(await open(f,await prfKey(un(f.cred),un(f.salt))))}catch(e){alert('Face ID unavailable, use your passcode')}};
+}
+async function prfKey(cred,salt){
+ const a=await navigator.credentials.get({publicKey:{challenge:rnd(32),userVerification:'required',allowCredentials:[{type:'public-key',id:cred}],extensions:{prf:{eval:{first:salt}}}}});
+ return crypto.subtle.importKey('raw',a.getClientExtensionResults().prf.results.first,'AES-GCM',false,['encrypt','decrypt'])}
+async function faceOn(){try{
+ const salt=rnd(32),c=await navigator.credentials.create({publicKey:{challenge:rnd(32),rp:{name:'Wallet'},user:{id:rnd(16),name:'wallet',displayName:'Wallet'},pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required'},extensions:{prf:{}}}});
+ const k=await prfKey(c.rawId,salt);await put({id:'face',cred:b64(c.rawId),salt:b64(salt),...await seal(pass,k)});alert('Face ID is on')
+}catch(e){alert('Face ID could not be set up. Your passcode still works.')}}
+
+function home(){
+ const folders=['All',...new Set(cards.map(c=>c.folder).filter(Boolean))];if(!folders.includes(folder))folder='All';
+ const list=cards.filter(c=>folder=='All'||c.folder==folder);
+ app.innerHTML=`<header><h1>Wallet</h1><button class="main" id="add">Add</button></header><div class="chips">${folders.map(f=>`<button dir="auto" class="${f==folder?'on':''}">${esc(f)}</button>`).join('')}</div>
+ <div class="stack">${list.map(c=>`<div class="card" data-id="${c.id}"><img src="${c.front}"><b dir="auto">${esc(c.name)}${c.exp&&new Date(c.exp)-Date.now()<7776e6?' (check expiry)':''}</b></div>`).join('')||'<p>No cards here yet. Tap Add.</p>'}</div>
+ <div class="row" style="margin-top:24px"><button id="exp">Export all</button><button id="imp">Import</button><button id="face">Face ID</button></div>`;
+ app.querySelectorAll('.chips button').forEach((b,i)=>b.onclick=()=>{folder=folders[i];home()});
+ app.querySelectorAll('.card').forEach(e=>e.onclick=()=>show(cards.find(c=>c.id==e.dataset.id)));
+ $('#add').onclick=()=>form({id:String(Date.now()),type:'id',folder:folder=='All'?'':folder});
+ $('#face').onclick=faceOn;$('#exp').onclick=backup;$('#imp').onclick=()=>pick(restore,'*/*');
+}
+function show(c){
+ const t=T[c.type];let a=0,x=null,d=0;
+ app.innerHTML=`<header><button id="done">Done</button><button id="edit">Edit</button></header><h2 dir="auto">${esc(c.name)}</h2>
+ <div class="scene"><div class="flip" style="aspect-ratio:${t.w}/${t.h}">${[c.front,c.back].filter(Boolean).map(s=>`<div class="face"><img src="${s}"></div>`).join('')}</div></div>
+ <p>${c.back?'Swipe left or right to flip':''}</p><p dir="auto">${esc(c.num)} ${c.exp?'<br>Expires '+esc(c.exp):''}</p>
+ <div class="row"><button class="main" id="img">Save this side</button>${c.num?'<button id="copy">Copy number</button>':''}<button id="del">Delete</button></div>`;
+ const s=$('.scene'),f=$('.flip'),turn=v=>f.style.transform=`rotateY(${v}deg)`;
+ if(c.back){s.onpointerdown=e=>{x=e.clientX;d=0;s.setPointerCapture(e.pointerId);f.style.transition='none'};
+  s.onpointermove=e=>{if(x!=null){d=e.clientX-x;turn(a+d/s.clientWidth*180)}};
+  s.onpointerup=s.onpointercancel=()=>{x=null;f.style.transition='';if(Math.abs(d)>50)a+=Math.sign(d)*180;d=0;turn(a)}}
+ $('#done').onclick=home;$('#edit').onclick=()=>form({...c});
+ if(c.num)$('#copy').onclick=()=>navigator.clipboard.writeText(c.num);
+ $('#del').onclick=async()=>{if(confirm('Delete this card?')){await idb('readwrite',s=>s.delete(c.id));cards=cards.filter(k=>k.id!=c.id);home()}};
+ $('#img').onclick=async()=>{const i=new Image;i.src=a/180%2?c.back:c.front;await i.decode();const v=canvas(i.width,i.height),g=v.getContext('2d');g.beginPath();g.roundRect?g.roundRect(0,0,v.width,v.height,t.r):g.rect(0,0,v.width,v.height);g.clip();g.drawImage(i,0,0);v.toBlob(b=>share(b,(c.name||'card')+'.png'))};
+}
+function form(c){
+ app.innerHTML=`<header><button id="x">Cancel</button><button class="main" id="ok">Save</button></header>
+ <input id="name" dir="auto" placeholder="Name" value="${esc(c.name)}"><input id="folder" dir="auto" placeholder="Folder (optional)" list="fl" value="${esc(c.folder)}"><datalist id="fl">${[...new Set(cards.map(k=>k.folder))].map(f=>`<option value="${esc(f)}">`).join('')}</datalist>
+ <select id="type"><option value="id">ID or driving licence</option><option value="passport">Passport page</option><option value="a4">A4 paper</option></select>
+ <input id="num" dir="auto" placeholder="Number (optional)" value="${esc(c.num)}"><p>Expiry date (optional)</p><input id="exp" type="date" value="${esc(c.exp)}">
+ ${['front','back'].map(s=>`<p>${s=='front'?'Front':'Back (optional)'}</p>${c[s]?`<img src="${c[s]}" style="width:60%;border-radius:10px"><br>`:''}<button id="${s}">Take or choose photo</button>`).join('')}`;
+ $('#type').value=c.type;
+ const read=()=>['name','folder','type','num','exp'].forEach(k=>c[k]=$('#'+k).value.trim());
+ ['front','back'].forEach(s=>$('#'+s).onclick=()=>{read();pick(file=>crop(file,c,s),'image/*')});
+ $('#x').onclick=home;$('#ok').onclick=async()=>{read();if(!c.front)return alert('Add the front photo first');try{await save(c)}catch(e){return alert('Could not save: storage may be full')}cards=[...cards.filter(k=>k.id!=c.id),c];home()};
+}
+function pick(fn,type){const i=document.createElement('input');i.type='file';i.accept=type;i.onchange=()=>i.files[0]&&fn(i.files[0]);i.click()}
+function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
+
+async function crop(file,c,side){
+ const img=new Image;img.src=URL.createObjectURL(file);await img.decode();
+ const k=Math.min(1,2000/Math.max(img.width,img.height));let src=canvas(img.width*k,img.height*k),pts,drag=-1;
+ src.getContext('2d').drawImage(img,0,0,src.width,src.height);URL.revokeObjectURL(img.src);
+ app.innerHTML=`<p>Check the dots sit on the four corners. Drag to adjust.</p><canvas class="edit"></canvas><label><input type="checkbox" id="en" checked style="width:auto"> Enhance</label>
+ <div class="row"><button id="x">Cancel</button><button id="rot">Rotate</button><button class="main" id="ok">Use photo</button></div>`;
+ const v=$('canvas'),g=v.getContext('2d');
+ const draw=()=>{g.drawImage(src,0,0);g.strokeStyle=g.fillStyle='#0a84ff';g.lineWidth=v.width/200;g.beginPath();pts.forEach(p=>g.lineTo(...p));g.closePath();g.stroke();pts.forEach(p=>{g.beginPath();g.arc(...p,v.width/40,0,7);g.fill()})};
+ const reset=()=>{v.width=src.width;v.height=src.height;pts=detect(src);draw()};reset();
+ const at=e=>{const r=v.getBoundingClientRect();return[(e.clientX-r.left)*v.width/r.width,(e.clientY-r.top)*v.height/r.height]};
+ v.onpointerdown=e=>{const q=at(e),d=pts.map(p=>Math.hypot(p[0]-q[0],p[1]-q[1]));drag=d.indexOf(Math.min(...d));v.setPointerCapture(e.pointerId)};
+ v.onpointermove=e=>{if(drag>=0){pts[drag]=at(e);draw()}};v.onpointerup=v.onpointercancel=()=>drag=-1;
+ $('#rot').onclick=()=>{const n=canvas(src.height,src.width),h=n.getContext('2d');h.translate(n.width,0);h.rotate(Math.PI/2);h.drawImage(src,0,0);src=n;reset()};
+ $('#x').onclick=()=>form(c);
+ $('#ok').onclick=()=>{const out=warp(src,pts,T[c.type]);if($('#en').checked)enhance(out);c[side]=out.toDataURL('image/jpeg',.92);form(c)};
+}
+// Finds pixels unlike the photo's border colour, then takes the outermost four.
+function detect(src){
+ const W=300,H=Math.round(300*src.height/src.width),g=canvas(W,H).getContext('2d');g.drawImage(src,0,0,W,H);const d=g.getImageData(0,0,W,H).data;
+ const edge=[[],[],[]];for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(x<4||y<4||x>W-5||y>H-5)for(let n=0;n<3;n++)edge[n].push(d[(y*W+x)*4+n]);
+ const bg=edge.map(a=>a.sort((p,q)=>p-q)[a.length>>1]),on=new Uint8Array(W*H);
+ for(let i=0;i<W*H;i++)on[i]=Math.abs(d[i*4]-bg[0])+Math.abs(d[i*4+1]-bg[1])+Math.abs(d[i*4+2]-bg[2])>60;
+ let best=[],seen=new Uint8Array(W*H);
+ for(let i=0;i<W*H;i++){if(!on[i]||seen[i])continue;const q=[i];seen[i]=1;for(let n=0;n<q.length;n++){const p=q[n];for(const j of[p-1,p+1,p-W,p+W])if(on[j]&&!seen[j]){seen[j]=1;q.push(j)}}if(q.length>best.length)best=q}
+ if(best.length<W*H*.1)return[[.08,.08],[.92,.08],[.92,.92],[.08,.92]].map(p=>[p[0]*src.width,p[1]*src.height]);
+ const pt=i=>[i%W,Math.floor(i/W)],far=f=>best.map(pt).reduce((a,b)=>f(b)<f(a)?b:a);
+ return[p=>p[0]+p[1],p=>p[1]-p[0],p=>-p[0]-p[1],p=>p[0]-p[1]].map(f=>far(f).map(n=>n*src.width/W));
+}
+// Perspective correction: map the unit square onto the four corners.
+function warp(src,[a,b,c,d],t){
+ const dx1=b[0]-c[0],dx2=d[0]-c[0],sx=a[0]-b[0]+c[0]-d[0],dy1=b[1]-c[1],dy2=d[1]-c[1],sy=a[1]-b[1]+c[1]-d[1],den=dx1*dy2-dx2*dy1;
+ const G=(sx*dy2-dx2*sy)/den,H=(dx1*sy-sx*dy1)/den,A=b[0]-a[0]+G*b[0],B=d[0]-a[0]+H*d[0],D=b[1]-a[1]+G*b[1],E=d[1]-a[1]+H*d[1];
+ const out=canvas(t.w,t.h),o=out.getContext('2d'),im=o.createImageData(t.w,t.h),s=src.getContext('2d').getImageData(0,0,src.width,src.height).data,W=src.width;
+ for(let y=0;y<t.h;y++)for(let x=0;x<t.w;x++){const u=x/t.w,v=y/t.h,z=G*u+H*v+1,X=Math.max(0,Math.min(W-2,(A*u+B*v+a[0])/z)),Y=Math.max(0,Math.min(src.height-2,(D*u+E*v+a[1])/z)),x0=X|0,y0=Y|0,fx=X-x0,fy=Y-y0,i=(y0*W+x0)*4,j=(y*t.w+x)*4;
+  for(let n=0;n<3;n++)im.data[j+n]=(s[i+n]*(1-fx)+s[i+4+n]*fx)*(1-fy)+(s[i+W*4+n]*(1-fx)+s[i+W*4+4+n]*fx)*fy;im.data[j+3]=255}
+ o.putImageData(im,0,0);return out;
+}
+// Gentle contrast stretch and sharpening. Never redraws any text.
+function enhance(c){
+ const g=c.getContext('2d'),im=g.getImageData(0,0,c.width,c.height),d=im.data,h=Array(256).fill(0),W=c.width*4;
+ for(let i=0;i<d.length;i+=4)h[(d[i]+d[i+1]+d[i+2])/3|0]++;
+ const level=f=>{let n=0,i=0;while(i<255&&(n+=h[i])<d.length/4*f)i++;return i},lo=level(.01),k=255/Math.max(80,level(.98)-lo);
+ for(let i=0;i<d.length;i++)if(i%4<3)d[i]=(d[i]-lo)*k;
+ const s=d.slice();for(let i=W+4;i<d.length-W-4;i++)if(i%4<3)d[i]=s[i]+.4*(s[i]-(s[i-4]+s[i+4]+s[i-W]+s[i+W])/4);
+ g.putImageData(im,0,0);
+}
+async function share(blob,name){
+ const f=new File([blob],name,{type:blob.type});
+ if(navigator.canShare?.({files:[f]}))try{return await navigator.share({files:[f]})}catch(e){if(e.name=='AbortError')return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
+}
+async function backup(){
+ const {salt,check}=await get('meta');
+ share(new Blob([JSON.stringify({salt,check,items:await all()})],{type:'text/plain'}),`wallet-backup-${new Date().toISOString().slice(0,10)}.txt`);
+}
+async function restore(file){try{
+ const j=JSON.parse(await file.text()),p=prompt('Passcode used when this backup was made');if(!p)return;
+ const k=await derive(p,un(j.salt));await open(j.check,k);
+ for(const r of j.items){const c=await open(r,k);await save(c);cards=[...cards.filter(x=>x.id!=c.id),c]}
+ alert('Imported '+j.items.length+' cards');home();
+}catch(e){alert('Import failed: wrong passcode or damaged file')}}
+let away=0;document.onvisibilitychange=()=>{if(document.hidden)away=Date.now();else if(key&&away&&Date.now()-away>120000)location.reload()};
+const req=indexedDB.open('wallet',1);req.onupgradeneeded=()=>req.result.createObjectStore('s',{keyPath:'id'});req.onsuccess=()=>{db=req.result;lock()};
+navigator.serviceWorker?.register('sw.js');
+</script></body></html>
