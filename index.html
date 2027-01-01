@@ -267,7 +267,13 @@ function form(c){
  $('#x').onclick=()=>{read();const o=JSON.parse(orig.get(c));if(['front','back','name','num','note','exp'].some(k=>(c[k]||'')!=(o[k]||''))&&!confirm('Discard your changes?'))return;home()};
  $('#ok').onclick=async()=>{read();c.name||=KIND[c.type][2];try{await save(c)}catch(e){return alert('Could not save: storage may be full')}cards=[...cards.filter(k=>k.id!=c.id),c];home()};
 }
-function pick(fn,type){const i=document.createElement('input');i.type='file';i.accept=type;i.onchange=()=>{excuse=false;i.files[0]&&fn(i.files[0])};i.oncancel=()=>excuse=false;excuse=true;i.click()}
+// iPhone can drop the selection if the file input is not part of the page.
+function pick(fn,type){
+ document.querySelector('#picker')?.remove();
+ const i=document.createElement('input');i.type='file';i.id='picker';i.accept=type;i.style.cssText='position:fixed;left:-999px;opacity:0';document.body.append(i);
+ i.onchange=async()=>{excuse=false;const f=i.files[0];i.remove();if(f)try{await fn(f)}catch(e){alert('Could not open that photo: '+(e.message||e.name))}};
+ i.oncancel=()=>{excuse=false;i.remove()};excuse=true;i.click();
+}
 function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
 
 let CV,cvLoad;
@@ -317,7 +323,7 @@ async function camera(c,side){
  <div class="bar"><button class="ic" id="no" aria-label="Cancel">${ic('x')}</button><button class="shot" id="shot" aria-label="Capture"></button><button class="ic" id="lib" aria-label="Photos">${ic('photo')}</button></div>`;
  document.body.append(v);const q=n=>v.querySelector(n),video=q('video'),poly=q('polygon');let stream,track,closed=false,auto=true,zoom=1,digital=1,prev,steady=0,torch=false;
  const close=()=>{closed=true;stream?.getTracks().forEach(k=>k.stop());v.remove()};
- q('#no').onclick=close;q('#lib').onclick=()=>pick(f=>{close();crop(f,c,side)},'image/*');
+ q('#no').onclick=close;q('#lib').onclick=()=>pick(f=>{close();return crop(f,c,side)},'image/*');
  // Maps video pixels to screen pixels.
  const view=()=>{const W=video.videoWidth,H=video.videoHeight,a=v.getBoundingClientRect(),k=Math.max(a.width/W,a.height/H)*digital;return{W,H,a,k,ox:(a.width-W*k)/2,oy:(a.height-H*k)/2}};
  const take=()=>{if(closed||!video.videoWidth)return;const{W,H,a,k,ox,oy}=view(),g=q('.guide').getBoundingClientRect(),full=canvas(W,H);full.getContext('2d').drawImage(video,0,0);
@@ -348,7 +354,7 @@ async function camera(c,side){
 }
 async function crop(file,c,side,box){
  if(c.priv&&!pkey)return home();
- let img=file;if(file instanceof Blob){img=new Image;img.src=URL.createObjectURL(file);await img.decode()}
+ let img=file;if(file instanceof Blob){img=new Image;await new Promise((ok,no)=>{img.onload=ok;img.onerror=()=>no(new Error('this image format could not be read'));img.src=URL.createObjectURL(file)})}
  const k=Math.min(1,2600/Math.max(img.width,img.height));let src=canvas(img.width*k,img.height*k),pts=[],gap=0,drag=-1;
  src.getContext('2d').drawImage(img,0,0,src.width,src.height);if(img.src)URL.revokeObjectURL(img.src);
  app.innerHTML='<p>Finding the edges…</p>';try{await Promise.race([loadCV(),new Promise((_,no)=>setTimeout(no,20000))])}catch(e){}await new Promise(r=>setTimeout(r,50));
