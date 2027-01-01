@@ -7,11 +7,15 @@
 h1{margin:0;font-size:34px}header,.row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 button,input,select{font:inherit;border:0;border-radius:12px;padding:11px 14px;background:#1c1c1e;color:#fff}input,select{width:100%;margin:5px 0}
 button.main{background:#0a84ff}.chips{display:flex;gap:8px;overflow-x:auto;margin:14px 0}.chips button{white-space:nowrap;border-radius:20px}.chips .on{background:#fff;color:#000}
-.card{position:relative;aspect-ratio:1.586;border-radius:4% / 6.3%;overflow:hidden;background:#333;box-shadow:0 -4px 14px #0009}.stack .card+.card{margin-top:-47%}
-.card img,.face img{width:100%;height:100%;object-fit:cover}.card b{position:absolute;top:0;left:0;right:0;padding:8px 14px;background:linear-gradient(#000c,#0000)}
-.scene{perspective:1200px;touch-action:pan-y;margin:24px 0}.flip{position:relative;transform-style:preserve-3d;transition:transform .5s}
-.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:4% / 6.3%;overflow:hidden}.face+.face{transform:rotateY(180deg)}
+.card{position:sticky;perspective:1200px;touch-action:pan-y;margin-bottom:0;-webkit-user-select:none;user-select:none}
+.stack .card+.card{margin-top:-28%}.flip{position:relative;transform-style:preserve-3d;transition:transform .5s}
+.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden;background:#333;box-shadow:0 -4px 16px #000a}.face+.face{transform:rotateY(180deg)}
+.face img{width:100%;height:100%;object-fit:cover;pointer-events:none}.scene{position:relative;top:0!important;margin:24px 0}
 canvas.edit{display:block;max-width:100%;margin:12px auto;touch-action:none}p{color:#999}
+.card{-webkit-touch-callout:none}.card.lift{z-index:9;filter:brightness(1.15)}
+.veil{position:fixed;inset:0;z-index:20;background:#000a;display:flex;align-items:flex-end}.sheet{width:100%;background:#111;border-radius:20px 20px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);display:grid;gap:8px}
+.view{position:fixed;inset:0;z-index:30;background:#000;touch-action:none;display:flex;align-items:center;justify-content:center;overflow:hidden}.view img{max-width:100%;max-height:100%}
+.view div{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 16px);display:flex;gap:8px}
 </style></head><body><main id="app"></main><script>
 const $=s=>document.querySelector(s),app=$('#app'),enc=new TextEncoder,dec=new TextDecoder;
 const T={id:{w:1012,h:638,r:38},passport:{w:1476,h:1039,r:37},a4:{w:1240,h:1754,r:0}};
@@ -46,31 +50,113 @@ async function faceOn(){try{
  const k=await prfKey(c.rawId,salt);await put({id:'face',cred:b64(c.rawId),salt:b64(salt),...await seal(pass,k)});alert('Face ID is on')
 }catch(e){alert('Face ID could not be set up. Your passcode still works.')}}
 
+// One card, used on the home screen and the detail screen.
+function cardHTML(c,ratio,cls,style){
+ const t=T[c.type];return`<div class="${cls}" data-id="${c.id}" style="${style||''}"><div class="flip" style="aspect-ratio:${ratio}">${['front','back'].filter(k=>c[k]).map(k=>{const r=c[k+'R']??t.r;return`<div class="face" style="border-radius:${r/t.w*100}% / ${r/t.h*100}%"><img src="${c[k]}" draggable="false"></div>`}).join('')}</div></div>`}
+function swipe(el,flips,tap,drag){
+ const f=el.firstElementChild;let a=0,x=null,y=0,sy=0,d=0,dy=0,moved=false,held=false,timer;
+ const turn=v=>f.style.transform=`rotateY(${v}deg)`;
+ el.addEventListener('touchmove',e=>{if(held)e.preventDefault()},{passive:false});el.oncontextmenu=e=>e.preventDefault();
+ el.onpointerdown=e=>{x=e.clientX;y=e.clientY;sy=scrollY;d=dy=0;moved=held=false;const id=e.pointerId;
+  if(drag)timer=setTimeout(()=>{held=true;el.setPointerCapture(id);el.classList.add('lift')},450)};
+ el.onpointermove=e=>{if(x==null)return;
+  if(held){dy=e.clientY-y+scrollY-sy;el.style.transform=`translateY(${dy}px) scale(1.03)`;if(e.clientY>innerHeight-70)scrollBy(0,12);if(e.clientY<90)scrollBy(0,-12);return}
+  d=e.clientX-x;if(Math.hypot(d,e.clientY-y)>8){clearTimeout(timer);if(!moved)el.setPointerCapture(e.pointerId);moved=true;if(flips){f.style.transition='none';turn(a+Math.max(-180,Math.min(180,d/el.clientWidth*180)))}}};
+ const end=ok=>{clearTimeout(timer);if(x==null)return;x=null;el.classList.remove('lift');
+  if(held){held=false;if(ok&&Math.abs(dy)>10)drag.drop(el);else{el.style.transform='';if(ok)drag.menu()}return}
+  f.style.transition='';if(flips&&Math.abs(d)>50)a+=Math.sign(d)*180;turn(a);if(ok&&!moved&&tap)tap()};
+ el.onpointerup=()=>end(true);el.onpointercancel=()=>end(false);
+ return()=>Math.abs(a/180%2);
+}
+function sheet(html){
+ const v=document.createElement('div');v.className='veil';v.innerHTML=`<div class="sheet">${html}</div>`;
+ const t=Date.now();v.onclick=e=>{if(e.target==v&&Date.now()-t>400)v.remove()};document.body.append(v);return v}
+const btn=(v,n,fn)=>v.querySelector(`[data-a="${n}"]`)?.addEventListener('click',fn);
+async function remove(c){if(!confirm('Delete this card?'))return;await idb('readwrite',s=>s.delete(c.id));cards=cards.filter(k=>k.id!=c.id);home()}
+function menu(c){
+ const v=sheet(`<b dir="auto">${esc(c.name||'Card')}</b><button data-a="s">Share</button>${c.num?'<button data-a="c">Copy number</button>':''}<button data-a="m">Move to folder</button><button data-a="d">Delete</button>`);
+ btn(v,'s',()=>{v.remove();shareMenu(c,'front')});
+ btn(v,'c',()=>{navigator.clipboard.writeText(c.num);v.remove()});
+ btn(v,'m',async()=>{const n=prompt('Folder name (leave empty for none)',c.folder||'');v.remove();if(n==null)return;c.folder=n.trim();await save(c);home()});
+ btn(v,'d',()=>{v.remove();remove(c)});
+}
+async function drop(el){
+ const top=el.getBoundingClientRect().top,others=[...app.querySelectorAll('.card')].filter(e=>e!=el),ids=others.map(e=>e.dataset.id);
+ ids.splice(others.filter(e=>e.getBoundingClientRect().top<top).length,0,el.dataset.id);
+ const moved=ids.map(id=>cards.find(c=>c.id==id));let n=0;cards=cards.map(c=>ids.includes(c.id)?moved[n++]:c);
+ cards.forEach((c,i)=>c.order=i);home();await Promise.all(cards.map(save));
+}
+function openCard(c,el){
+ const r=el.getBoundingClientRect();
+ app.querySelectorAll('.card').forEach(e=>{if(e!=el)e.animate([{opacity:1},{transform:'translateY(100vh)',opacity:0}],{duration:280,easing:'ease-in',fill:'forwards'})});
+ setTimeout(()=>{show(c);const n=$('.scene'),b=n.getBoundingClientRect();n.animate([{transform:`translate(${r.left-b.left}px,${r.top-b.top}px)`},{transform:'none'}],{duration:380,easing:'cubic-bezier(.2,.8,.2,1)'})},220);
+}
+function viewer(src){
+ const v=document.createElement('div');v.className='view';v.innerHTML=`<img src="${src}" draggable="false"><div><button>Rotate</button><button>Close</button></div>`;document.body.append(v);
+ const img=v.querySelector('img'),p=new Map;let z=1,x=0,y=0,r=0,last=0;
+ const draw=()=>img.style.transform=`translate(${x}px,${y}px) scale(${z}) rotate(${r}deg)`;
+ const [rot,close]=v.querySelectorAll('button');close.onclick=()=>v.remove();
+ rot.onclick=()=>{r=(r+90)%360;x=y=0;z=r%180?Math.min(innerHeight/img.clientWidth,innerWidth/img.clientHeight):1;draw()};
+ v.onpointerdown=e=>{if(e.target.tagName=='BUTTON')return;p.set(e.pointerId,e);v.setPointerCapture(e.pointerId);if(p.size==1){if(Date.now()-last<300){z=z>1?1:2.5;x=y=0;draw()}last=Date.now()}};
+ v.onpointermove=e=>{const o=p.get(e.pointerId);if(!o)return;const q=[...p.values()].find(k=>k.pointerId!=e.pointerId);
+  if(q)z=Math.max(.8,Math.min(6,z*Math.hypot(e.clientX-q.clientX,e.clientY-q.clientY)/(Math.hypot(o.clientX-q.clientX,o.clientY-q.clientY)||1)));
+  else{x+=e.clientX-o.clientX;y+=e.clientY-o.clientY}p.set(e.pointerId,e);draw()};
+ v.onpointerup=v.onpointercancel=e=>p.delete(e.pointerId);
+}
+async function render(c,k,mark){
+ const t=T[c.type],i=new Image;i.src=c[k];await i.decode();const v=canvas(i.width,i.height),g=v.getContext('2d');
+ g.beginPath();g.roundRect?g.roundRect(0,0,v.width,v.height,c[k+'R']??t.r):g.rect(0,0,v.width,v.height);g.clip();g.drawImage(i,0,0);
+ if(mark){g.translate(v.width/2,v.height/2);g.rotate(-.45);g.font=`bold ${v.width/20}px sans-serif`;g.textAlign='center';g.fillStyle='#c0000066';
+  const line=Array(3).fill(mark).join('     ');for(let n=-4;n<=4;n++)g.fillText(line,0,n*v.width/6)}
+ return v}
+function page(w,h){const v=canvas(w,h),g=v.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,w,h);return[v,g]}
+const blobOf=(v,type)=>new Promise(ok=>v.toBlob(ok,type,.92));
+// Minimal PDF: one full-page JPEG per A4 page.
+function pdf(pages){
+ const parts=[],off=[];let len=0;const add=p=>{const b=typeof p=='string'?enc.encode(p):p;parts.push(b);len+=b.length},obj=(n,head,data)=>{off[n]=len;add(`${n} 0 obj\n${head}\n`);if(data){add('stream\n');add(data);add('\nendstream\n')}add('endobj\n')};
+ add('%PDF-1.4\n');obj(1,'<</Type/Catalog/Pages 2 0 R>>');obj(2,`<</Type/Pages/Count ${pages.length}/Kids[${pages.map((p,i)=>3+i*3+' 0 R').join(' ')}]>>`);
+ pages.forEach((v,i)=>{const n=3+i*3,img=un(v.toDataURL('image/jpeg',.92).split(',')[1]),draw='q 595 0 0 842 0 0 cm /I Do Q';
+  obj(n,`<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</XObject<</I ${n+2} 0 R>>>>/Contents ${n+1} 0 R>>`);obj(n+1,`<</Length ${draw.length}>>`,enc.encode(draw));
+  obj(n+2,`<</Type/XObject/Subtype/Image/Width ${v.width}/Height ${v.height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${img.length}>>`,img)});
+ const start=len;add(`xref\n0 ${off.length}\n0000000000 65535 f \n${off.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')}trailer\n<</Size ${off.length}/Root 1 0 R>>\nstartxref\n${start}\n%%EOF`);
+ return new Blob(parts,{type:'application/pdf'})}
+function shareMenu(c,side){
+ const v=sheet(`<input dir="auto" placeholder="Watermark (optional), e.g. For bank use only"><button data-a="one">This side as photo</button>${c.back?'<button data-a="both">Both sides as one photo</button>':''}<button data-a="pdf">A4 PDF, real size</button>`);
+ const make=async type=>{
+  const mark=v.querySelector('input').value.trim(),sides=type=='one'?[side]:['front','back'].filter(k=>c[k]),imgs=await Promise.all(sides.map(k=>render(c,k,mark)));let blob;
+  if(type=='one')blob=await blobOf(imgs[0],'image/png');
+  else if(type=='both'){const w=imgs[0].width+80,[o,g]=page(w,imgs.reduce((a,i)=>a+i.height+40,40));let y=40;for(const i of imgs){g.drawImage(i,40,y);y+=i.height+40}blob=await blobOf(o,'image/jpeg')}
+  else{const w={id:1011,passport:1476,a4:2480}[c.type],pages=[];let o,g,y;
+   for(const i of imgs){const h=i.height*w/i.width;if(!o||c.type=='a4'){[o,g]=page(2480,3508);pages.push(o);y=c.type=='a4'?0:300}g.drawImage(i,(2480-w)/2,y,w,h);y+=h+200}blob=pdf(pages)}
+  // A second tap keeps the share sheet allowed on iPhone.
+  v.firstChild.innerHTML='<button class="main" data-a="go">Share now</button>';
+  btn(v,'go',()=>{share(blob,(c.name||'card')+{'application/pdf':'.pdf','image/png':'.png','image/jpeg':'.jpg'}[blob.type]);v.remove()});
+ };
+ ['one','both','pdf'].forEach(n=>btn(v,n,()=>make(n)));
+}
 function home(){
  const folders=['All',...new Set(cards.map(c=>c.folder).filter(Boolean))];if(!folders.includes(folder))folder='All';
+ cards.sort((a,b)=>(a.order??1e15)-(b.order??1e15));
  const list=cards.filter(c=>folder=='All'||c.folder==folder);
  app.innerHTML=`<header><h1>Wallet</h1><button class="main" id="add">Add</button></header><div class="chips">${folders.map(f=>`<button dir="auto" class="${f==folder?'on':''}">${esc(f)}</button>`).join('')}</div>
- <div class="stack">${list.map(c=>`<div class="card" data-id="${c.id}"><img src="${c.front}"><b dir="auto">${esc(c.name)}${c.exp&&new Date(c.exp)-Date.now()<7776e6?' (check expiry)':''}</b></div>`).join('')||'<p>No cards here yet. Tap Add.</p>'}</div>
- <div class="row" style="margin-top:24px"><button id="exp">Export all</button><button id="imp">Import</button><button id="face">Face ID</button></div>`;
+ <div class="stack">${list.map((c,i)=>cardHTML(c,'1012/638','card',`top:calc(env(safe-area-inset-top) + ${8+Math.min(i,6)*12}px)`)).join('')||'<p>No cards here yet. Tap Add.</p>'}${list.length>1?'<div style="height:55vh"></div>':''}</div>
+ ${list.length?'<p>Hold a card for options, or hold and drag to reorder.</p>':''}<div class="row"><button id="exp">Export all</button><button id="imp">Import</button><button id="face">Face ID</button></div>`;
  app.querySelectorAll('.chips button').forEach((b,i)=>b.onclick=()=>{folder=folders[i];home()});
- app.querySelectorAll('.card').forEach(e=>e.onclick=()=>show(cards.find(c=>c.id==e.dataset.id)));
- $('#add').onclick=()=>form({id:String(Date.now()),type:'id',folder:folder=='All'?'':folder});
+ app.querySelectorAll('.card').forEach(e=>{const c=cards.find(k=>k.id==e.dataset.id);swipe(e,!!c.back,()=>openCard(c,e),{menu:()=>menu(c),drop})});
+ $('#add').onclick=()=>{scrollTo(0,0);form({id:String(Date.now()),type:'id',folder:folder=='All'?'':folder})};
  $('#face').onclick=faceOn;$('#exp').onclick=backup;$('#imp').onclick=()=>pick(restore,'*/*');
 }
 function show(c){
- const t=T[c.type];let a=0,x=null,d=0;
+ scrollTo(0,0);const t=T[c.type];
  app.innerHTML=`<header><button id="done">Done</button><button id="edit">Edit</button></header><h2 dir="auto">${esc(c.name)}</h2>
- <div class="scene"><div class="flip" style="aspect-ratio:${t.w}/${t.h}">${[c.front,c.back].filter(Boolean).map(s=>`<div class="face"><img src="${s}"></div>`).join('')}</div></div>
- <p>${c.back?'Swipe left or right to flip':''}</p><p dir="auto">${esc(c.num)} ${c.exp?'<br>Expires '+esc(c.exp):''}</p>
- <div class="row"><button class="main" id="img">Save this side</button>${c.num?'<button id="copy">Copy number</button>':''}<button id="del">Delete</button></div>`;
- const s=$('.scene'),f=$('.flip'),turn=v=>f.style.transform=`rotateY(${v}deg)`;
- if(c.back){s.onpointerdown=e=>{x=e.clientX;d=0;s.setPointerCapture(e.pointerId);f.style.transition='none'};
-  s.onpointermove=e=>{if(x!=null){d=e.clientX-x;turn(a+d/s.clientWidth*180)}};
-  s.onpointerup=s.onpointercancel=()=>{x=null;f.style.transition='';if(Math.abs(d)>50)a+=Math.sign(d)*180;d=0;turn(a)}}
- $('#done').onclick=home;$('#edit').onclick=()=>form({...c});
+ ${cardHTML(c,t.w+'/'+t.h,'card scene')}
+ <p>${c.back?'Swipe to flip, tap to zoom':'Tap to zoom'}</p><p dir="auto">${esc(c.num)} ${c.exp?'<br>Expires '+esc(c.exp):''}</p>
+ <div class="row"><button class="main" id="img">Share</button>${c.num?'<button id="copy">Copy number</button>':''}<button id="del">Delete</button></div>`;
+ const side=swipe($('.scene'),!!c.back,()=>viewer(c[side()?'back':'front']));
+ $('#done').onclick=()=>{home();app.querySelectorAll('.card').forEach((e,i)=>e.animate([{transform:'translateY(60vh)'},{transform:'none'}],{duration:300+i*40,easing:'ease-out'}))};
+ $('#edit').onclick=()=>form({...c});
  if(c.num)$('#copy').onclick=()=>navigator.clipboard.writeText(c.num);
- $('#del').onclick=async()=>{if(confirm('Delete this card?')){await idb('readwrite',s=>s.delete(c.id));cards=cards.filter(k=>k.id!=c.id);home()}};
- $('#img').onclick=async()=>{const i=new Image;i.src=a/180%2?c.back:c.front;await i.decode();const v=canvas(i.width,i.height),g=v.getContext('2d');g.beginPath();g.roundRect?g.roundRect(0,0,v.width,v.height,t.r):g.rect(0,0,v.width,v.height);g.clip();g.drawImage(i,0,0);v.toBlob(b=>share(b,(c.name||'card')+'.png'))};
+ $('#del').onclick=()=>remove(c);$('#img').onclick=()=>shareMenu(c,side()?'back':'front');
 }
 function form(c){
  app.innerHTML=`<header><button id="x">Cancel</button><button class="main" id="ok">Save</button></header>
@@ -88,31 +174,53 @@ function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height
 
 async function crop(file,c,side){
  const img=new Image;img.src=URL.createObjectURL(file);await img.decode();
- const k=Math.min(1,2000/Math.max(img.width,img.height));let src=canvas(img.width*k,img.height*k),pts,drag=-1;
+ const k=Math.min(1,2000/Math.max(img.width,img.height));let src=canvas(img.width*k,img.height*k),pts,gap=0,drag=-1;
  src.getContext('2d').drawImage(img,0,0,src.width,src.height);URL.revokeObjectURL(img.src);
- app.innerHTML=`<p>Check the dots sit on the four corners. Drag to adjust.</p><canvas class="edit"></canvas><label><input type="checkbox" id="en" checked style="width:auto"> Enhance</label>
+ app.innerHTML=`<p>Check the dots sit on the four corners. Drag to adjust.</p><canvas class="edit"></canvas><label>Corner rounding <input type="range" id="rad" min="0" max="90"></label><label><input type="checkbox" id="en" checked style="width:auto"> Enhance</label>
  <div class="row"><button id="x">Cancel</button><button id="rot">Rotate</button><button class="main" id="ok">Use photo</button></div>`;
  const v=$('canvas'),g=v.getContext('2d');
  const draw=()=>{g.drawImage(src,0,0);g.strokeStyle=g.fillStyle='#0a84ff';g.lineWidth=v.width/200;g.beginPath();pts.forEach(p=>g.lineTo(...p));g.closePath();g.stroke();pts.forEach(p=>{g.beginPath();g.arc(...p,v.width/40,0,7);g.fill()})};
- const reset=()=>{v.width=src.width;v.height=src.height;pts=detect(src);draw()};reset();
+ const reset=()=>{v.width=src.width;v.height=src.height;const f=detect(src);pts=f.pts;gap=f.gap;draw();
+  const t=T[c.type],w=Math.hypot(pts[1][0]-pts[0][0],pts[1][1]-pts[0][1]),r=gap/.414*t.w/w;
+  $('#rad').value=Math.min(90,Math.round(c.type=='id'?Math.max(38,r):r<12?0:r))};reset();
  const at=e=>{const r=v.getBoundingClientRect();return[(e.clientX-r.left)*v.width/r.width,(e.clientY-r.top)*v.height/r.height]};
  v.onpointerdown=e=>{const q=at(e),d=pts.map(p=>Math.hypot(p[0]-q[0],p[1]-q[1]));drag=d.indexOf(Math.min(...d));v.setPointerCapture(e.pointerId)};
  v.onpointermove=e=>{if(drag>=0){pts[drag]=at(e);draw()}};v.onpointerup=v.onpointercancel=()=>drag=-1;
  $('#rot').onclick=()=>{const n=canvas(src.height,src.width),h=n.getContext('2d');h.translate(n.width,0);h.rotate(Math.PI/2);h.drawImage(src,0,0);src=n;reset()};
  $('#x').onclick=()=>form(c);
- $('#ok').onclick=()=>{const out=warp(src,pts,T[c.type]);if($('#en').checked)enhance(out);c[side]=out.toDataURL('image/jpeg',.92);form(c)};
+ $('#ok').onclick=()=>{const out=warp(src,pts,T[c.type]);if($('#en').checked)enhance(out);c[side+'R']=+$('#rad').value;c[side]=out.toDataURL('image/jpeg',.92);form(c)};
 }
-// Finds pixels unlike the photo's border colour, then takes the outermost four.
+// Segments the card from the background, fits a straight line to each side and
+// intersects them, so rounded corners do not pull the crop inwards.
 function detect(src){
- const W=300,H=Math.round(300*src.height/src.width),g=canvas(W,H).getContext('2d');g.drawImage(src,0,0,W,H);const d=g.getImageData(0,0,W,H).data;
- const edge=[[],[],[]];for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(x<4||y<4||x>W-5||y>H-5)for(let n=0;n<3;n++)edge[n].push(d[(y*W+x)*4+n]);
- const bg=edge.map(a=>a.sort((p,q)=>p-q)[a.length>>1]),on=new Uint8Array(W*H);
- for(let i=0;i<W*H;i++)on[i]=Math.abs(d[i*4]-bg[0])+Math.abs(d[i*4+1]-bg[1])+Math.abs(d[i*4+2]-bg[2])>60;
- let best=[],seen=new Uint8Array(W*H);
- for(let i=0;i<W*H;i++){if(!on[i]||seen[i])continue;const q=[i];seen[i]=1;for(let n=0;n<q.length;n++){const p=q[n];for(const j of[p-1,p+1,p-W,p+W])if(on[j]&&!seen[j]){seen[j]=1;q.push(j)}}if(q.length>best.length)best=q}
- if(best.length<W*H*.1)return[[.08,.08],[.92,.08],[.92,.92],[.08,.92]].map(p=>[p[0]*src.width,p[1]*src.height]);
- const pt=i=>[i%W,Math.floor(i/W)],far=f=>best.map(pt).reduce((a,b)=>f(b)<f(a)?b:a);
- return[p=>p[0]+p[1],p=>p[1]-p[0],p=>-p[0]-p[1],p=>p[0]-p[1]].map(f=>far(f).map(n=>n*src.width/W));
+ const W=400,H=Math.round(400*src.height/src.width),g=canvas(W,H).getContext('2d');g.filter='blur(1px)';g.drawImage(src,0,0,W,H);const d=g.getImageData(0,0,W,H).data,N=W*H,k=src.width/W;
+ const edge=[[],[],[]];for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(x<5||y<5||x>W-6||y>H-6)for(let n=0;n<3;n++)edge[n].push(d[(y*W+x)*4+n]);
+ const bg=edge.map(a=>a.sort((p,q)=>p-q)[a.length>>1]),dist=new Uint8Array(N),h=Array(256).fill(0);let sum=0;
+ for(let i=0;i<N;i++){const v=dist[i]=Math.max(...bg.map((b,n)=>Math.abs(d[i*4+n]-b)));h[v]++;sum+=v}
+ let n0=0,s0=0,top=0,th=40;for(let t=0;t<256;t++){n0+=h[t];s0+=t*h[t];if(!n0||n0==N)continue;const v=n0*(N-n0)*(s0/n0-(sum-s0)/(N-n0))**2;if(v>top){top=v;th=t}}
+ th=Math.max(18,th*.8);
+ const out=new Uint8Array(N),q=[],add=i=>{if(!out[i]&&dist[i]<=th){out[i]=1;q.push(i)}};
+ for(let x=0;x<W;x++){add(x);add(N-1-x)}for(let y=0;y<H;y++){add(y*W);add(y*W+W-1)}
+ for(let n=0;n<q.length;n++){const p=q[n];if(p%W)add(p-1);if(p%W<W-1)add(p+1);if(p>=W)add(p-W);if(p<N-W)add(p+W)}
+ let best=[];const seen=new Uint8Array(N);
+ for(let i=0;i<N;i++){if(out[i]||seen[i])continue;const b=[i];seen[i]=1;for(let n=0;n<b.length;n++){const p=b[n];for(const j of[p-1,p+1,p-W,p+W])if(j>=0&&j<N&&!out[j]&&!seen[j]){seen[j]=1;b.push(j)}}if(b.length>best.length)best=b}
+ if(best.length<N*.1||best.length>N*.97){alert('Edges not found. Drag the dots to the corners, or retake on a contrasting surface.');return{gap:0,pts:[[.08,.08],[.92,.08],[.92,.92],[.08,.92]].map(p=>[p[0]*src.width,p[1]*src.height])}}
+ const all=best.map(i=>[i%W,i/W|0]),rim=best.filter(i=>out[i-1]||out[i+1]||out[i-W]||out[i+W]).map(i=>[i%W,i/W|0]);
+ const rough=[p=>p[0]+p[1],p=>p[1]-p[0],p=>-p[0]-p[1],p=>p[0]-p[1]].map(f=>all.reduce((a,b)=>f(b)<f(a)?b:a));
+ const lines=rough.map((a,i)=>{const b=rough[(i+1)%4],vx=b[0]-a[0],vy=b[1]-a[1],L=Math.hypot(vx,vy)||1;
+  let set=rim.filter(p=>{const t=((p[0]-a[0])*vx+(p[1]-a[1])*vy)/L/L;return t>.15&&t<.85&&Math.abs((p[0]-a[0])*vy-(p[1]-a[1])*vx)/L<L*.07}),l;
+  for(const tol of[4,1.8,1.8]){if(set.length<10)return[a[0],a[1],vx/L,vy/L];
+   const mx=set.reduce((s,p)=>s+p[0],0)/set.length,my=set.reduce((s,p)=>s+p[1],0)/set.length;let xx=0,yy=0,xy=0;
+   for(const p of set){xx+=(p[0]-mx)**2;yy+=(p[1]-my)**2;xy+=(p[0]-mx)*(p[1]-my)}
+   const an=Math.atan2(2*xy,xx-yy)/2;l=[mx,my,Math.cos(an),Math.sin(an)];
+   const near=set.filter(p=>Math.abs((p[0]-mx)*l[3]-(p[1]-my)*l[2])<tol);if(near.length<10)break;set=near}
+  return l});
+ const cross=([x,y,a,b],[u,v,c,e])=>{const t=((u-x)*e-(v-y)*c)/(a*e-b*c);return[x+a*t,y+b*t]};
+ const pts=rough.map((p,i)=>cross(lines[(i+3)%4],lines[i]));
+ // For a rounded corner the gap between the line intersection and the card is r(√2−1).
+ const gaps=pts.map(c=>Math.sqrt(rim.reduce((m,p)=>Math.min(m,(p[0]-c[0])**2+(p[1]-c[1])**2),1e9))).sort((a,b)=>a-b);
+ const cx=pts.reduce((s,p)=>s+p[0],0)/4,cy=pts.reduce((s,p)=>s+p[1],0)/4;
+ return{gap:(gaps[1]+gaps[2])/2*k,pts:pts.map(p=>[(p[0]-(p[0]-cx)*.006)*k,(p[1]-(p[1]-cy)*.006)*k])};
 }
 // Perspective correction: map the unit square onto the four corners.
 function warp(src,[a,b,c,d],t){
